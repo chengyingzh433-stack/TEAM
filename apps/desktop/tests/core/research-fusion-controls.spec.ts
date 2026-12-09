@@ -171,7 +171,6 @@ test("fusion controls require explicit human input, reconcile unknown without re
       BrowserWindow.getAllWindows()[0]!.setSize(1480, 1000),
     );
     const openControls = async () => {
-      await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
       await page
         .locator(`.research-project[data-project-id="${projectId}"] .research-project__name`)
         .click();

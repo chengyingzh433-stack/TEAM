@@ -8,7 +8,7 @@ import { conversationZoneId } from "../../contracts/lancer-zones";
 import { LancerAssistantStore } from "../../electron/application/lancer-assistant-store";
 import { expectDoubaoSend } from "../../electron/ipc/doubao-app-requests";
 
-test("upgrading removes retired presets while preserving ownership, workflows and the original file", async () => {
+test("upgrading removes retired presets while preserving workflows and the original file", async () => {
   const profile = await mkdtemp(join(tmpdir(), "lancer-retired-modules-"));
   const file = join(profile, "assistants.json");
   const custom = { id: "module-my-project", label: "我的项目", color: "#334455", description: "" };
@@ -38,7 +38,7 @@ test("upgrading removes retired presets while preserving ownership, workflows an
     "edu-research-group",
     custom.id,
   ]);
-  expect(loaded.owners).toEqual(saved.owners);
+  expect(loaded).not.toHaveProperty("owners");
   expect(loaded.workflows).toEqual(saved.workflows);
   expect(await readFile(file, "utf8")).toBe(original);
   for (const module of oldModules) {
@@ -60,7 +60,7 @@ test("upgrading removes retired presets while preserving ownership, workflows an
   expect(restarted.modules?.find((module) => module.id === custom.id)?.label).toBe(
     "重命名后的项目",
   );
-  expect(restarted.owners).toEqual(saved.owners);
+  expect(restarted).not.toHaveProperty("owners");
   expect(restarted.workflows).toEqual(saved.workflows);
 });
 

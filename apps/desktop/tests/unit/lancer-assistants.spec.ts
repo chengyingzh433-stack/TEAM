@@ -3,11 +3,11 @@ import {
   LANDING_SECONDS,
 } from "../../src/features/conversation/lancer-process/process-math";
 import { expect, test } from "@playwright/test";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LancerAssistantStore } from "../../electron/application/lancer-assistant-store";
-import { assistantOwner, decodeLancerAction } from "../../contracts/lancer-assistants";
+import { decodeLancerAction } from "../../contracts/lancer-assistants";
 import { orbOutput } from "../../electron/control/orb-output";
 import { RuntimeJournal } from "../../electron/control/runtime-journal";
 import { LiveEmissionClock } from "../../src/features/conversation/lancer-process/live-emissions";
@@ -17,29 +17,32 @@ import type { OrchestrationChildThread } from "../../contracts/desktop-state";
 import { parallelTreeEvents } from "../../src/features/conversation/lancer-process/parallel-tree";
 import { conversationRoot } from "../../contracts/lancer-assistants";
 
-test("assistant edits and transfers survive restart without changing conversation identities", async () => {
-  const file = await mkdtemp(join(tmpdir(), "lancer-assistants-"));
-  const store = new LancerAssistantStore(file);
-  await store.load();
-  const target = { workspaceId: "workspace", sessionId: "keep-this-history" };
-  await Promise.all([
-    store.change({ kind: "assign", target, assistantId: "research" }),
-    store.change({ kind: "save-assistant", id: "research", name: "我的研究员", avatar: "a2" }),
-  ]);
-  const restarted = new LancerAssistantStore(file);
-  expect((await restarted.load()).profiles.find((p) => p.id === "research")).toMatchObject({
-    name: "我的研究员",
-    avatar: "a2",
+test("legacy profiles and owners are ignored while module settings survive restart", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "team-projects-"));
+  await writeFile(
+    join(dir, "assistants.json"),
+    JSON.stringify({
+      version: 1,
+      profiles: [{ id: "research", name: "Old", avatar: "a1" }],
+      defaultId: "research",
+      owners: { "workspace:thread": "research" },
+      workflows: {},
+    }),
+  );
+  const store = new LancerAssistantStore(dir);
+  expect(await store.load()).toEqual({ version: 1, workflows: {} });
+  await store.change({
+    kind: "save-module",
+    module: { id: "example", label: "Example", color: "#123456", description: "Test" },
   });
-  await restarted.change({ kind: "delete-assistant", id: "research", transferTo: "creative" });
-  const after = await new LancerAssistantStore(file).load();
-  expect(assistantOwner(after, target)).toBe("creative");
-  expect(Object.keys(after.owners)).toEqual(["workspace:keep-this-history"]);
+  const next = await new LancerAssistantStore(dir).load();
+  expect(next.modules?.some((m) => m.id === "example")).toBe(true);
+  expect(next).not.toHaveProperty("owners");
   expect(() =>
     decodeLancerAction({
-      kind: "save-assistant",
-      name: "A",
-      avatar: "https://example.com/tracker.svg",
+      kind: "assign",
+      target: { workspaceId: "w", sessionId: "s" },
+      assistantId: "research",
     }),
   ).toThrow();
 });

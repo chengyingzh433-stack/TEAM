@@ -22,7 +22,7 @@ export const FUSION_STAGE_IDS = [
   "audit",
 ] as const;
 export const RESEARCH_ENTRIES = ["discovery", "idea", "materials", "manuscript", "task"] as const;
-export const RESEARCH_GOALS = ["direction", "question", "design", "paper", "task"] as const;
+export const RESEARCH_GOALS = ["direction", "question", "design", "tool", "paper", "task"] as const;
 export const RESEARCH_PATHS = ["quantitative", "review", "qualitative", "theoretical"] as const;
 export const RESEARCH_TASK_KINDS = [
   "reading",
@@ -63,6 +63,7 @@ export const RESEARCH_GOAL_LABELS: Record<NonNullable<ResearchMethodConfig["goal
   direction: "方向比较",
   question: "研究问题",
   design: "研究方案",
+  tool: "教学或评价工具",
   paper: "完整论文",
   task: "指定单项任务",
 };
@@ -243,7 +244,7 @@ export function researchExecutionRoute(
         : "question"
       : goal === "question"
         ? "question"
-        : goal === "design"
+        : goal === "design" || goal === "tool"
           ? "design"
           : "audit";
   let startStage: (typeof FUSION_STAGE_IDS)[number] =
@@ -261,16 +262,18 @@ export function researchExecutionRoute(
     stageIds: FUSION_STAGE_IDS.slice(
       FUSION_STAGE_IDS.indexOf(startStage),
       FUSION_STAGE_IDS.indexOf(endStage) + 1,
-    ),
+    ).filter((id) => goal !== "tool" || [startStage, "scan", "question", "design"].includes(id)),
     mode: "research",
     requiredRoles: ["mentor", "lead", "reviewer", "librarian"],
     needsInventory,
     blockedReasons,
     reason: needsInventory
       ? "先清点实际材料和有效成果，再定位最早缺失条件；仅选择材料入口不证明方案或上游研究已完成。"
-      : goal === "direction" && entry !== "discovery"
-        ? "围绕已有想法比较候选问题，在S1完成本轮；不重新做宽泛S0扫描。"
-        : "从当前输入成熟度推进到明确目标；跳过的阶段不生成完成记录。",
+      : goal === "tool"
+        ? "交付工具、操作说明和边界样例，由 B 试读并说明课堂试用情况后结题。"
+        : goal === "direction" && entry !== "discovery"
+          ? "围绕已有想法比较候选问题，在S1完成本轮；不重新做宽泛S0扫描。"
+          : "从当前输入成熟度推进到明确目标；跳过的阶段不生成完成记录。",
   };
 }
 

@@ -22,7 +22,13 @@ test("retired modules disappear on upgrade and their conversations remain readab
     { id: "research", label: "竞品调研" },
     { id: "xhs", label: "小红书" },
   ];
-  for (const module of retired) {
+  const sidebarOnly = [
+    { id: "paper", label: "论文查询" },
+    { id: "github", label: "GitHub 研究" },
+    { id: "lancer", label: "TEAM 自举" },
+  ];
+  const historical = [...retired, ...sidebarOnly];
+  for (const module of historical) {
     await seedNamedTextSessionFixture(agentDir, workspace, {
       title: `lancer-zone:${module.id}|保留的 ${module.id} 会话`,
       userText: `原始提问 ${module.id}`,
@@ -58,11 +64,9 @@ test("retired modules disappear on upgrade and their conversations remain readab
       page.on("console", (message) => {
         if (message.type() === "error") errors.push(message.text());
       });
-      const modules = page.getByRole("navigation", { name: "模块" });
-      await expect(modules.getByRole("button", { name: "论文查询", exact: true })).toBeVisible();
-      await expect(modules.getByRole("button", { name: "GitHub 研究", exact: true })).toBeVisible();
-      await expect(modules.getByRole("button", { name: "Lancer 自举", exact: true })).toBeVisible();
-      for (const module of retired) {
+      const modules = page.getByRole("navigation", { name: "新建" });
+      await modules.locator("summary").click();
+      for (const module of historical) {
         await expect(modules.getByRole("button", { name: module.label, exact: true })).toHaveCount(
           0,
         );
@@ -70,7 +74,9 @@ test("retired modules disappear on upgrade and their conversations remain readab
         await expect(page.locator(".process-assistant").last()).toContainText(
           `保留的原始回复 ${module.id}`,
         );
-        await expect(page.getByTestId("module-workflow")).toHaveCount(0);
+        await expect(page.getByTestId("module-workflow")).toHaveCount(
+          sidebarOnly.includes(module) ? 1 : 0,
+        );
         await page.screenshot({ path: test.info().outputPath(`history-${module.id}-${run}.png`) });
       }
       expect(

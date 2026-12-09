@@ -32,6 +32,7 @@ const modelSources: Record<string, string> = {
   "task-override": "任务覆盖",
   "stage-role": "阶段角色",
   "project-default": "项目默认",
+  "role-override": "本课题角色设置",
   "application-default": "应用默认",
   "session-current": "原会话选择",
   "authorized-recovery": "已授权恢复候选",
@@ -119,7 +120,7 @@ export function ResearchM3Panel({ project: p, state, busy, options, act, onSelec
       <details className="research-group-records" data-testid="research-m3-execution">
         <summary>执行容量与任务配模</summary>
         <p>
-          新调用遵循任务覆盖 → 阶段角色 → 项目默认 → 应用默认 →
+          新调用遵循课题角色设置 → 任务覆盖 → 阶段角色 → 项目默认 → 应用默认 →
           原会话选择。在途调用保留原模型；降低名额只影响后续派发。额度按已知用量和预留准入，实际结算仍可能超出配置。
         </p>
         <label>
@@ -650,6 +651,11 @@ export function ResearchM3Panel({ project: p, state, busy, options, act, onSelec
               <p>
                 {record.input.path} · {record.input.scope} · {record.input.approach}
               </p>
+              {record.refines && (
+                <p>
+                  修订自分析 {record.refines.recordId}，对应稿件 {record.refines.manuscriptId}
+                </p>
+              )}
               <details>
                 <summary>查看片段、编码／综合／论证及局限</summary>
                 <p>

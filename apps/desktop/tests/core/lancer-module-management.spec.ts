@@ -1,3 +1,4 @@
+import { openOptionalTemplates } from "../helpers/sidebar-templates";
 import { test, expect } from "@playwright/test";
 import { join } from "node:path";
 import {
@@ -21,7 +22,8 @@ test("manage module templates, retain conversations on deletion and restore afte
   });
   try {
     let page = await harness.firstWindow();
-    await page.getByRole("button", { name: "新增模块", exact: true }).click();
+    await openOptionalTemplates(page);
+    await page.getByRole("button", { name: "新增模板", exact: true }).click();
     let manager = page.getByRole("dialog", { name: "管理模块", exact: true });
     await manager.getByLabel("模块名称", { exact: true }).fill("设计研究");
     await manager.getByLabel("模块说明", { exact: true }).fill("研究产品体验");
@@ -41,24 +43,40 @@ test("manage module templates, retain conversations on deletion and restore afte
     await page.getByTestId("new-thread-composer").fill("模块历史保留验证");
     await page.getByRole("button", { name: "Start thread", exact: true }).click();
     await expect(page.getByTestId("module-workflow")).toContainText("竞品分析");
+    // Selecting a module opens its draft. Seed a saved empty thread so this
+    // management test can exercise deletion and restart without a model request.
+    await page.evaluate(async (workspaceId) => {
+      const api = window.piApp!;
+      const module = (await api.getState()).assistants?.modules?.find(
+        (m) => m.label === "设计研究",
+      );
+      if (!module) throw new Error("Missing saved module");
+      const result = await api.startThread({
+        rootWorkspaceId: workspaceId,
+        environment: "local",
+        lancerZone: module.id,
+      });
+      if (result.lastError) throw new Error(result.lastError);
+    }, workspace);
     const state = await getDesktopState(page);
     const sessionId = state.selectedSessionId;
     expect(state.assistants?.workflows?.[`${workspace}:${sessionId}`]?.steps[0].title).toBe(
       "竞品分析",
     );
-    await page.getByRole("button", { name: "设计研究", exact: true }).click({ button: "right" });
+    await openOptionalTemplates(page);
+    await page.getByRole("button", { name: "设置模板：设计研究", exact: true }).click();
     manager = page.getByRole("dialog", { name: "管理模块", exact: true });
     await manager.getByLabel("模块名称", { exact: true }).fill("体验研究");
     await manager.getByRole("button", { name: "保存模块", exact: true }).click();
     await expect(page.getByRole("button", { name: "体验研究", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "体验研究", exact: true }).focus();
-    await page.keyboard.press("Shift+F10");
+    await page.getByRole("button", { name: "设置模板：体验研究", exact: true }).focus();
+    await page.keyboard.press("Enter");
     await expect(page.getByRole("dialog", { name: "管理模块", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "删除模块", exact: true }).click();
     await page.getByRole("button", { name: "确认删除模块", exact: true }).click();
     await expect(page.getByRole("button", { name: "体验研究", exact: true })).toHaveCount(0);
     await expect(page.getByTestId("module-workflow")).toHaveCount(0);
-    await page.getByRole("button", { name: "常态会话", exact: true }).click();
+    await page.getByRole("button", { name: /中新建对话$/ }).click();
     expect(
       (await getDesktopState(page)).workspaces
         .flatMap((w) => w.sessions)
@@ -67,7 +85,8 @@ test("manage module templates, retain conversations on deletion and restore afte
     await harness.close();
     harness = await launchDesktop(profile, { agentDir, testMode: "background" });
     page = await harness.firstWindow();
-    await page.getByRole("button", { name: "管理模块", exact: true }).click();
+    await openOptionalTemplates(page);
+    await page.getByRole("button", { name: "管理模板", exact: true }).click();
     manager = page.getByRole("dialog", { name: "管理模块", exact: true });
     await manager
       .getByLabel("选择模块", { exact: true })

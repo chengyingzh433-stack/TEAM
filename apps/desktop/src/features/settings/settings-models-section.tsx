@@ -22,6 +22,7 @@ interface SettingsModelsSectionProps {
     thinkingLevel: RuntimeSettingsSnapshot["defaultThinkingLevel"],
   ) => void;
   readonly onSetScopedModelPatterns: (patterns: readonly string[]) => void;
+  readonly onLogoutProvider: (providerId: string) => void;
   readonly onOpenProviders: () => void;
 }
 
@@ -35,6 +36,7 @@ export function SettingsModelsSection({
   onSetDefaultModel,
   onSetThinkingLevel,
   onSetScopedModelPatterns,
+  onLogoutProvider,
   onOpenProviders,
 }: SettingsModelsSectionProps) {
   const [query, setQuery] = useState("");
@@ -76,6 +78,27 @@ export function SettingsModelsSection({
 
   return (
     <>
+      <SettingsGroup title={t("providers.accounts")}>
+        {runtime?.providers
+          .filter((p) => p.authSource === "oauth")
+          .map((p) => (
+            <div className="settings-row" data-provider-id={p.id} key={p.id}>
+              <span className="settings-row__title">{p.name}</span>
+              <button
+                type="button"
+                className="button button--ghost"
+                onClick={() => onLogoutProvider(p.id)}
+              >
+                {t("providers.action.logout")}
+              </button>
+            </div>
+          ))}
+        <div className="settings-row">
+          <button type="button" className="button button--ghost" onClick={onOpenProviders}>
+            {t("providers.accountsManage")}
+          </button>
+        </div>
+      </SettingsGroup>
       <SettingsGroup>
         <SettingsRow
           title={t("settings.models.defaultModel")}

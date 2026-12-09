@@ -1,3 +1,4 @@
+import { setResearchMemberBudget } from "../helpers/research-member-budget";
 import { expect, test, type Page } from "@playwright/test";
 import { readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -74,7 +75,6 @@ test("method layers and fixed cache survive explicit new-project KB updates with
     if (bad?.length) throw new Error(`Unexpected native fixture failure: ${JSON.stringify(bad)}`);
   };
   const select = async (p: ResearchProject) => {
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
     await page
       .locator(`.research-project[data-project-id="${p.id}"] .research-project__name`)
       .click();
@@ -124,7 +124,7 @@ test("method layers and fixed cache survive explicit new-project KB updates with
         "只核查明确合成方案的课程/案例/AI建议层与原始来源、合成数据、真实UI决定的分离；不计算、不声称研究结论。新连接只用于此后新项目。",
       );
     await editor.getByLabel("研究路径", { exact: true }).selectOption("quantitative");
-    await editor.getByLabel("成员 Token 上限", { exact: true }).fill("500000");
+    await setResearchMemberBudget(editor, "500000");
     for (let index = 0; index < FUSION_STAGE_IDS.length; index++)
       for (const role of RESEARCH_ROLES) {
         await editor
@@ -247,7 +247,7 @@ test("method layers and fixed cache survive explicit new-project KB updates with
     await harness.electronApp.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setSize(1480, 1000),
     );
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
+    await page.getByRole("button", { name: "新建研究课题", exact: true }).click();
     const oldId = await createProject("old", fixture.kb, true);
     await expect
       .poll(

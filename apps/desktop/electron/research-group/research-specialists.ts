@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
+  ResearchArtifact,
   ResearchModel,
   ResearchProject,
   ResearchRole,
@@ -9,6 +10,7 @@ import type {
 import { researchStages } from "../../contracts/research-group";
 import { decodeM3Model, type ResearchSpecialist } from "../../contracts/research-m3";
 import { formatSharedResearchMethod } from "../../contracts/shared-research-method";
+import { researchEditorialBrief } from "./language-editorial";
 import { readPinnedResearchFile, researchHash } from "./materials";
 import { researchM3Owner } from "./m3-owner";
 import { selectResearchTaskModel } from "./research-execution-policy";
@@ -67,9 +69,52 @@ export function validateSpecialistInputs(
 }
 
 export function specialistPrompt(s: ResearchSpecialist): string {
+  const procedure = specialistProcedure(s);
+  if (s.kind === "editor")
+    return `${procedure}\n按 specialist-context 的 editorialBrief 独立读稿。若稿件有writingTrial，按outline、interpretation、basis与paragraph核对问题、证据和段间联系。取得目标稿时，选出对读者理解主线或结论影响最大的一处。提交 specialist-submit 时可用 request:{artifactId,excerpt} 短引已读稿的连续原句，宿主会核对并附上位置。意见说明应保留或修改什么，引用相关依据；建议修改时给出可直接采用的措辞，区分语言改动与需要作者决定的实质意见。只有前期资料时，就拟写的读者、结构和待补资料给意见。后续讨论对读修订段，核对建议采纳后的事实、引文及推断强度。`;
+  if (s.kind === "method")
+    return `${procedure}\n只分析本次委托的教育研究方法。辨明要解释的学习、教学或课程现象及其分析单位。已有稿件和材料时，把一项主张对应到实际读到的题目、片段或表格。只有研究设想时，说明拟收什么材料、届时能作何判断。按主张选择检验办法，例如学习测评考查任务与评分能否区分目标表现，课堂过程分析考查片段与不同解释，教学干预考查比较条件及共同测量。说明现有材料允许怎样表述、哪项关键疑点仍需什么证据。`;
+  return procedure;
+}
+
+function specialistProcedure(s: ResearchSpecialist): string {
   if (s.initialOpinion && s.discussionOpenedAt)
     return `专项成员“${s.label}”，本次是独立初判后的讨论接续。独立初判保持原样；请用specialist-context取得本阶段已开放的意见目录，read读取所需意见。具体问题：${s.discussionQuestion ?? s.objective}。交付：${s.deliverable}。整合责任人：${s.integrator}。使用specialist-submit提交本次新的后续意见，说明与初判的变化和证据，不能以历史初判代替本轮交付。提交后结束回复。仍只允许限定research_group操作，不直接覆盖主稿。`;
   return `你是教育研究课题组的专项成员“${s.label}”，独立新会话，类型${s.kind}。本次只处理：${s.objective}。交付：${s.deliverable}。退出条件：${s.exitCondition}。整合责任人：${s.integrator}。仅使用research_group的status/inputs、source-read、read、specialist-context、method-package、specialist-submit。先从specialist-context取得限定输入目录；source-read实际读取列出的原文，read取得列出的当前稿，method-package取得固定方法标准。提交specialist-submit(content:至少80字具体意见)。外审在独立初判提交前，不接收旧争论和导师倾向；初判之后只有用户明确开放讨论才可读取额外意见。报告陈述已核范围与材料不足，不直接修改或接受主稿，不代替A/B和导师。提交后结束回复；后续整合及是否退出另行记录。`;
+}
+
+function hasReadCurrentText(s: ResearchSpecialist, draft: ResearchArtifact) {
+  const sha256 = researchHash(draft.content);
+  return s.reads.some((r) => r.kind === "artifact" && r.id === draft.id && r.sha256 === sha256);
+}
+
+function editorOpinionContent(
+  p: ResearchProject,
+  s: ResearchSpecialist,
+  content: string,
+  request: unknown,
+) {
+  if (s.kind !== "editor" || request === undefined) return content;
+  const { artifactId, excerpt } = (request ?? {}) as { artifactId?: unknown; excerpt?: unknown };
+  const draft = p.artifacts.find(
+    (a) =>
+      a.id === artifactId &&
+      a.revision === p.revision &&
+      a.role === "lead" &&
+      manuscriptKinds.includes(a.kind) &&
+      (s.artifactIds.includes(a.id) ||
+        (s.initialOpinion && s.discussionOpenedAt && a.stage === s.stage)),
+  );
+  if (!draft || !hasReadCurrentText(s, draft))
+    throw new Error("短引需要来自本次已经读到的授权稿件。");
+  if (typeof excerpt !== "string" || !excerpt.trim())
+    throw new Error("请提供能定位编辑意见的连续原句。");
+  const start = draft.content.indexOf(excerpt);
+  if (start < 0 || draft.content.indexOf(excerpt, start + 1) >= 0)
+    throw new Error("这段短引未能唯一定位，请照录原句并为重复段落补足上下文。");
+  const located = `${content}\n\n所评原文（${draft.id}，UTF16 ${start}–${start + excerpt.length}）\n${excerpt}`;
+  if (located.length > 20000) throw new Error("编辑意见连同短引需在20000字以内。");
+  return located;
 }
 
 export function registerResearchSpecialistTask(
@@ -94,7 +139,7 @@ export function registerResearchSpecialistTask(
     availability: "available",
     digest,
     label: s.label,
-    sourceRef: `user-specialist:${s.id}`,
+    sourceRef: s.commissionedFor ? `artifact:${s.commissionedFor}` : `user-specialist:${s.id}`,
   });
   p.fusion = applyResearchChange(p.fusion, {
     id: inputId,
@@ -102,9 +147,13 @@ export function registerResearchSpecialistTask(
     inputId,
     fromVersion: null,
     toVersion: 1,
-    reason: "用户指定专项任务及独立输入范围。",
-    authorizedBy: "user",
-    authorizationRef: `user-specialist:${s.id}`,
+    reason: s.commissionedFor
+      ? "按本轮论文委托安排同版独立试读。"
+      : "用户指定专项任务及独立输入范围。",
+    authorizedBy: s.commissionedFor ? "existing-authorization" : "user",
+    authorizationRef: s.commissionedFor
+      ? `artifact:${s.commissionedFor}`
+      : `user-specialist:${s.id}`,
   });
   p.fusion = addResearchTask(p.fusion, {
     id: s.taskId,
@@ -134,7 +183,7 @@ export function specialistModelSelection(
   s: Pick<ResearchSpecialist, "taskId" | "stage" | "model">,
   state: Pick<ResearchGroupsState, "m3"> = {},
 ) {
-  const selection = selectResearchTaskModel(state, p, "reviewer", s.taskId, s.stage);
+  const selection = selectResearchTaskModel(state, p, "reviewer", s.taskId, s.stage, false);
   return { ...selection, model: selection.model ?? s.model };
 }
 
@@ -186,6 +235,7 @@ export async function applySpecialistTool(
       objective: s.objective,
       deliverable: s.deliverable,
       exitCondition: s.exitCondition,
+      ...(s.kind === "editor" ? { editorialBrief: researchEditorialBrief(p) } : {}),
       sources: p.evidence?.sources
         .filter((source) => s.sourceIds.includes(source.id))
         .map(({ file: _file, ...source }) => source),
@@ -326,6 +376,11 @@ export async function applySpecialistTool(
     !s.reads.some((r) => r.kind === "standards")
   )
     throw new Error("专项意见需要本人实际读取全部指定原文、目标稿和固定方法标准。");
+  for (const id of s.artifactIds) {
+    const draft = p.artifacts.find((artifact) => artifact.id === id)!;
+    if (!hasReadCurrentText(s, draft))
+      throw new Error("专项目标稿文字已变化，请重读后再提交意见。");
+  }
   // Re-read pins before committing; a file changed after the first read cannot pass as current evidence.
   for (const id of s.sourceIds) {
     const source = p.evidence!.sources.find((source) => source.id === id)!;
@@ -335,7 +390,7 @@ export async function applySpecialistTool(
   }
   const opinion = {
     id: randomUUID(),
-    content: input.content.trim(),
+    content: editorOpinionContent(p, s, input.content.trim(), input.request),
     at,
     attemptId: owner.attempt.id,
   };
@@ -403,7 +458,10 @@ export function readSpecialistOpinion(
 
 export function assertSpecialistAcceptance(p: ResearchProject): void {
   for (const s of p.m3?.specialists?.filter(
-    (s) => s.revision === p.revision && s.stage === p.currentStage && s.state !== "exited",
+    (s) =>
+      s.revision === p.revision &&
+      s.stage === p.currentStage &&
+      (s.commissionedFor || s.state !== "exited"),
   ) ?? []) {
     const current = p.artifacts
       .filter(
@@ -415,6 +473,23 @@ export function assertSpecialistAcceptance(p: ResearchProject): void {
       )
       .filter((a) => p.fusion?.tasks.some((t) => t.currentArtifactId === a.id))
       .at(-1);
+    if (s.commissionedFor) {
+      if (s.commissionedFor !== current?.id) continue;
+      const opinion = latestSpecialistOpinion(s);
+      const owner = researchM3Owner(p, "mentor");
+      if (
+        !opinion ||
+        !p.events.some(
+          (e) =>
+            e.type === "read" &&
+            e.role === "mentor" &&
+            e.artifactId === opinion.id &&
+            e.runId === owner.attempt.nativeRunId,
+        )
+      )
+        throw Error("导师请先用specialist-read实读针对本稿的独立试读意见，再说明采纳或退修理由。");
+      continue;
+    }
     if (
       !s.initialOpinion ||
       s.state !== "submitted" ||

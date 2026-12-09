@@ -200,7 +200,8 @@ export function publicUciNumericAudit(csv: string) {
       rSquared: 1 - sse / dot(yy, yy),
       sampleSize: n,
       residualDf: n - names.length - 1,
-      residualRmse: Math.sqrt(sse / (n - names.length - 1)),
+      residualRmse: Math.sqrt(sse / n),
+      residualStandardError: Math.sqrt(sse / (n - names.length - 1)),
     };
   };
   const determinant = xx * zz - xz * xz;

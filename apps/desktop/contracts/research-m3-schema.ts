@@ -10,6 +10,45 @@ const object = (properties: Record<string, unknown>, required = Object.keys(prop
 const array = (items: unknown) => ({ type: "array", items });
 
 export const RESEARCH_M3_TOOL_PROPERTIES = {
+  methodCandidate: object({
+    key: text,
+    anchor: text,
+    method: object({ title: text, procedure: text, genre: text, limits: text, citation: text }),
+  }),
+  methodId: text,
+  version: integer,
+  fullHistory: { type: "boolean", description: "status附完整任务和尝试历史" },
+  exemplar: object({ sourceId: text, start: integer, excerpt: text, location: text, reason: text }),
+  writingTrial: object({
+    exemplarId: text,
+    outline: text,
+    interpretation: text,
+    basis: text,
+    paragraph: text,
+  }),
+  assessment: text,
+  questionId: text,
+  questions: array(
+    object({
+      id: text,
+      question: text,
+      unit: text,
+      material: text,
+      method: text,
+      path: {
+        type: "string",
+        enum: ["review", "qualitative", "theoretical", "quantitative", "planned"],
+      },
+      target: { type: "string", enum: ["design", "finding"] },
+      product: text,
+      sourceIds: texts,
+      missing: text,
+    }),
+  ),
+  questionResults: array(
+    object({ questionId: text, recordId: text, passages: array(text) }, ["questionId", "recordId"]),
+  ),
+  toolHandoff: object({ instructions: text, boundaryExample: text, trial: text }),
   memberInputIds: texts,
   memberInputId: text,
   memberInputDisposition: { type: "string", enum: ["no-manuscript-change", "requires-revision"] },

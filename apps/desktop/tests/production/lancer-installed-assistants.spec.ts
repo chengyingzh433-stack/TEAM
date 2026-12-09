@@ -11,7 +11,7 @@ import {
   seedProcessTimelineDemoFixture,
 } from "../helpers/electron-app";
 
-test("installed Lancer preserves assistant identity and conversations across restart", async () => {
+test("installed TEAM preserves project navigation and conversations across restart", async () => {
   test.setTimeout(90_000);
   const executable = process.env.LANCER_INSTALLED_EXECUTABLE;
   test.skip(!executable, "Opt in with the installed Lancer executable path");
@@ -96,10 +96,7 @@ test("installed Lancer preserves assistant identity and conversations across res
       .getByLabel("installed-proof", { exact: true })
       .check();
     await page.getByRole("button", { name: "保存流程", exact: true }).click();
-    await page.getByLabel("编辑助手：Lancer", { exact: true }).click();
-    await page.getByLabel("名称", { exact: true }).fill("正式包验收助手");
-    await page.getByRole("button", { name: "保存", exact: true }).click();
-    await expect(page.getByLabel("选择助手：正式包验收助手", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "新建项目" })).toBeVisible();
     const sessions = (await getDesktopState(page)).workspaces
       .flatMap((w) => w.sessions.map((s) => s.id))
       .sort();
@@ -108,7 +105,7 @@ test("installed Lancer preserves assistant identity and conversations across res
     harness = await launch();
     await harness.focusWindow();
     const restarted = await harness.firstWindow();
-    await expect(restarted.getByLabel("选择助手：正式包验收助手", { exact: true })).toBeVisible();
+    await expect(restarted.getByRole("button", { name: "新建项目" })).toBeVisible();
     await expect(restarted.getByTestId("session-trajectory-panel")).toBeVisible();
     await expect(restarted.getByTestId("module-workflow")).toBeVisible();
     await restarted.getByLabel("设置模型交接流程").click();

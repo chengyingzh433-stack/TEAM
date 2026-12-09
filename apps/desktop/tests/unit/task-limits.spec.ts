@@ -75,6 +75,8 @@ test("provider-reported input, output and cache count once for the whole tree", 
 });
 
 test("invalid limits cannot silently disable admission checks", () => {
+  expect(taskLimits({}).tokens).toBe(Infinity);
+  expect(taskLimits({ LANCER_MAX_TREE_TOKENS: "12345" }).tokens).toBe(12345);
   expect(taskLimits({}).depth).toBe(4);
   for (const value of ["0", "-1", "NaN", "1.5", "1000"])
     expect(() => taskLimits({ LANCER_MAX_CONCURRENT_BRANCHES: value })).toThrow("必须");

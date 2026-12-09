@@ -444,6 +444,7 @@ export function decodeResearchTaskGraph(value: unknown): ResearchTaskGraph {
           "task-override",
           "stage-role",
           "project-default",
+          "role-override",
           "application-default",
           "session-current",
           "authorized-recovery",

@@ -1,3 +1,4 @@
+import { piRuntimeReady, recoverPiStartup } from "./platform/pi-update";
 import { teamUserDataDirectory } from "./platform/app-identity";
 import {
   builtinDesktopIntegrations,
@@ -20,7 +21,7 @@ import {
   type MenuItemConstructorOptions,
   type MessageBoxOptions,
 } from "electron";
-import { isValidHttpBaseUrl } from "@lancer/pi-sdk-driver";
+import { isValidHttpBaseUrl, piRuntimeVersion } from "@lancer/pi-sdk-driver";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import type {
@@ -29,7 +30,7 @@ import type {
   ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
 import { constants as fsConstants, copyFileSync, existsSync, mkdirSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { augmentPosixPath } from "../scripts/augment-path.cjs";
@@ -787,9 +788,10 @@ async function pickWorkspacePathViaDialog(
 async function addPickedWorkspace(
   window: BrowserWindow | null | undefined,
   workspacePath: string,
+  projectName?: string,
 ): Promise<DesktopAppState> {
-  const nextState = await store.addWorkspace(workspacePath);
-  if (!nextState.selectedWorkspaceId) {
+  const nextState = await store.addWorkspace(workspacePath, projectName);
+  if (nextState.lastError || !nextState.selectedWorkspaceId) {
     return nextState;
   }
   const newThreadState =
@@ -982,6 +984,16 @@ if (augmentedPath.changed) {
 
 // Packaged Pi resolves its search tools from the app, without installing global tools.
 if (app.isPackaged && process.platform === "darwin") {
+  // A release opened from a build shell can inherit its disposable Pi directory.
+  // Only an explicitly isolated desktop profile may use temporary credentials.
+  const agentOverride = process.env.PI_CODING_AGENT_DIR;
+  if (
+    !process.env.PI_APP_USER_DATA_DIR?.trim() &&
+    agentOverride &&
+    /^\/(?:private\/)?(?:tmp|var\/folders)\//.test(path.resolve(agentOverride))
+  ) {
+    delete process.env.PI_CODING_AGENT_DIR;
+  }
   process.env.PATH = `${path.join(process.resourcesPath, "tools", "bin")}${path.delimiter}${process.env.PATH ?? ""}`;
 }
 
@@ -1018,13 +1030,6 @@ function importUpstreamWorkspaceCatalog(userDataDir: string): void {
   }
 }
 
-const hasSingleInstanceLock = app.requestSingleInstanceLock();
-if (!hasSingleInstanceLock) {
-  // app.quit() before ready can leave a windowless macOS process alive.
-  // Duplicate instances have no store or windows, so exit immediately.
-  app.exit(0);
-}
-
 app.on("second-instance", () => {
   const window = windowOwner.foreground();
   if (!window) {
@@ -1040,10 +1045,6 @@ app.on("second-instance", () => {
 app
   .whenReady()
   .then(async () => {
-    if (!hasSingleInstanceLock) {
-      return;
-    }
-
     // Use the bundled brand for running apps too, avoiding a stale Dock icon
     // retained by macOS across in-place application updates.
     if (process.platform === "darwin") {
@@ -1352,6 +1353,14 @@ app
           }
           await shell.openExternal(parsed.toString());
         },
+        createLocalProject: (window, name) =>
+          runWindowScopedForWindow(window, async () => {
+            const parent = path.join(configuredUserDataDir, "projects");
+            await mkdir(parent, { recursive: true, mode: 0o700 });
+            const directory = path.join(parent, randomUUID());
+            await mkdir(directory, { mode: 0o700 });
+            return addPickedWorkspace(window, directory, name);
+          }),
         pickWorkspace: (window) => pickWorkspaceViaDialog(window),
         createLoginCallbacks: (window) => createRuntimeLoginCallbacks(window),
         probeCustomProviderModels,
@@ -1445,6 +1454,7 @@ app
     });
 
     createAppWindow();
+    piRuntimeReady(piRuntimeVersion);
     if (!appTestMode || process.env.PI_APP_TEST_ORB === "1") {
       createPiOrbWindow(store, controlService, async (sessionRef) => {
         const window = windowOwner.foreground() ?? createAppWindow();
@@ -1475,6 +1485,7 @@ app
   })
   .catch((error: unknown) => {
     console.error("[main] Application startup failed", error);
+    if (recoverPiStartup()) app.relaunch();
     app.exit(1);
   });
 
@@ -1605,6 +1616,7 @@ async function readComposerImageAttachment(
     kind: "image",
     name: path.basename(filePath),
     mimeType,
+    fsPath: filePath,
     data: buffer.toString("base64"),
   };
 }
@@ -1674,11 +1686,13 @@ function createRuntimeLoginCallbacks(window?: BrowserWindow | null) {
       message,
       placeholder,
       allowEmpty,
+      signal,
     }: {
       readonly message: string;
       readonly placeholder?: string;
       readonly allowEmpty?: boolean;
-    }) => promptForText(window, message, placeholder, allowEmpty ?? false),
+      readonly signal?: AbortSignal;
+    }) => promptForText(window, message, placeholder, allowEmpty ?? false, signal),
   };
 }
 
@@ -1732,7 +1746,9 @@ async function promptForText(
   message: string,
   placeholder = "",
   allowEmpty = false,
+  signal?: AbortSignal,
 ): Promise<string> {
+  signal?.throwIfAborted();
   const parent = resolveDialogWindow(parentWindow);
   if (!parent) {
     throw new Error("Main window is not available for login.");
@@ -1755,6 +1771,10 @@ async function promptForText(
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
 
+  const dismiss = () => {
+    if (!modal.isDestroyed()) modal.destroy();
+  };
+  signal?.addEventListener("abort", dismiss, { once: true });
   try {
     await modal.loadURL(promptDataUrl(message, placeholder));
     modal.show();
@@ -1787,9 +1807,8 @@ async function promptForText(
     }
     return trimmedResult;
   } finally {
-    if (!modal.isDestroyed()) {
-      modal.destroy();
-    }
+    signal?.removeEventListener("abort", dismiss);
+    dismiss();
   }
 }
 

@@ -59,6 +59,7 @@ export interface ThreadSidebarModel {
   readonly pinnedThreads: readonly ThreadListEntry[];
   readonly recencySections: readonly RecencyThreadSection[];
   readonly archivedThreads: readonly ThreadListEntry[];
+  readonly projectOrder: readonly ThreadListEntry[];
   readonly recencyOrder: readonly ThreadListEntry[];
 }
 
@@ -95,6 +96,7 @@ export function buildThreadSidebarModel(
       return threads.length > 0 ? [{ bucket, label: recencyBucketLabel(bucket), threads }] : [];
     }),
     archivedThreads,
+    projectOrder: [...pinnedThreads, ...historyThreads],
     recencyOrder,
   };
 }

@@ -1,3 +1,4 @@
+import { openOptionalTemplates } from "../helpers/sidebar-templates";
 import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -75,8 +76,10 @@ export default function(pi) {
     await harness.electronApp.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setSize(1480, 980),
     );
-    await page.getByRole("button", { name: "论文查询", exact: true }).click({ button: "right" });
+    await openOptionalTemplates(page);
+    await page.getByRole("button", { name: "管理模板", exact: true }).click();
     let manager = page.getByRole("dialog", { name: "管理模块", exact: true });
+    await manager.getByLabel("选择模块").selectOption("paper");
     await manager.getByRole("button", { name: "配置阶段、模型与 Skill" }).click();
     let editor = page.getByRole("dialog", { name: "配置模块流程", exact: true });
     await expect(editor.locator("fieldset")).toHaveCount(4);
@@ -84,6 +87,7 @@ export default function(pi) {
     await expect(editor.getByLabel("阶段 1 目标", { exact: true })).toHaveValue("");
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
+    await openOptionalTemplates(page);
     await page.getByRole("button", { name: "CYZ 论文工作台", exact: true }).click();
     await openNewThread(page);
     await page

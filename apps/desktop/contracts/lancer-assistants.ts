@@ -2,19 +2,9 @@ import { decodeLancerModule, type LancerModule } from "./lancer-modules";
 import type { SessionRef } from "@lancer/session-driver";
 import { MAX_WORKFLOW_STEPS, decodeLancerWorkflow, type LancerWorkflow } from "./lancer-workflows";
 
-export interface LancerAssistant {
-  readonly id: string;
-  readonly name: string;
-  /** A bundled portrait key or a locally chosen raster image. Never a remote URL. */
-  readonly avatar: string;
-}
-
 export interface LancerAssistantsState {
   readonly version: 1;
   readonly modules?: readonly LancerModule[];
-  readonly profiles: readonly LancerAssistant[];
-  readonly owners: Readonly<Record<string, string>>;
-  readonly defaultId: string;
   readonly workflows?: Readonly<Record<string, LancerWorkflow>>;
 }
 
@@ -32,47 +22,11 @@ export type LancerAction =
       readonly step: number;
     }
   | { readonly kind: "prepare-workflow"; readonly target: SessionRef; readonly step: number }
-  | {
-      readonly kind: "save-assistant";
-      readonly id?: string;
-      readonly name: string;
-      readonly avatar: string;
-    }
-  | { readonly kind: "delete-assistant"; readonly id: string; readonly transferTo: string }
-  | { readonly kind: "assign"; readonly target: SessionRef; readonly assistantId: string }
-  | {
-      readonly kind: "create-conversation";
-      readonly workspaceId: string;
-      readonly assistantId: string;
-      readonly zone: string;
-    }
   | { readonly kind: "launch-branch"; readonly target: SessionRef; readonly prompt: string };
 
 export const DEFAULT_LANCER_ASSISTANTS: LancerAssistantsState = {
   version: 1,
-  profiles: [
-    { id: "lancer", name: "TEAM", avatar: "a0" },
-    { id: "research", name: "研究助手", avatar: "a1" },
-    { id: "creative", name: "创作助手", avatar: "a2" },
-  ],
-  owners: {},
-  defaultId: "lancer",
 };
-
-export function assistantOwner(state: LancerAssistantsState, target: SessionRef): string {
-  return state.owners[`${target.workspaceId}:${target.sessionId}`] ?? state.defaultId;
-}
-
-export function validateAssistantAvatar(value: unknown): string {
-  if (
-    typeof value !== "string" ||
-    value.length > 700_000 ||
-    !/^(?:a[0-2]|data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+)$/.test(value)
-  ) {
-    throw new Error("请选择预设头像或小于 500 KB 的 PNG、JPEG、WebP 图片。");
-  }
-  return value;
-}
 
 export function decodeLancerAction(value: unknown): LancerAction {
   if (!value || typeof value !== "object") throw new Error("Invalid assistant action");
@@ -108,24 +62,6 @@ export function decodeLancerAction(value: unknown): LancerAction {
       if (!Number.isInteger(v.step) || Number(v.step) < 0 || Number(v.step) >= MAX_WORKFLOW_STEPS)
         throw new Error("Invalid stage");
       return { kind: v.kind, target: target(), step: Number(v.step) };
-    case "save-assistant":
-      return {
-        kind: v.kind,
-        id: v.id === undefined ? undefined : str("id"),
-        name: str("name", 40),
-        avatar: validateAssistantAvatar(v.avatar),
-      };
-    case "delete-assistant":
-      return { kind: v.kind, id: str("id"), transferTo: str("transferTo") };
-    case "assign":
-      return { kind: v.kind, target: target(), assistantId: str("assistantId") };
-    case "create-conversation":
-      return {
-        kind: v.kind,
-        workspaceId: str("workspaceId"),
-        assistantId: str("assistantId"),
-        zone: str("zone", 40),
-      };
     case "launch-branch":
       return { kind: v.kind, target: target(), prompt: str("prompt", 32_000) };
     default:

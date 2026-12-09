@@ -50,6 +50,7 @@ export function recommendResearchStages(
     thinkingLevel: ResearchModel["thinkingLevel"],
   ): ResearchModel | undefined => {
     const found =
+      available.find((m) => m.modelId === id && m.provider === "openai") ??
       available.find((m) => m.modelId === id && m.provider === "openai-codex") ??
       available.find((m) => m.modelId === id);
     if (!found) {

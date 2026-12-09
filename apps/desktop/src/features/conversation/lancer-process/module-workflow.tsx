@@ -10,6 +10,21 @@ import type { LiveProcessInput } from "./live-model";
 import "./workflow-styles.css";
 
 export function ModuleWorkflow({ input }: { readonly input: LiveProcessInput }) {
+  if (input.selectedSessionId === "new-thread") {
+    const template = (input.assistants?.modules ?? DEFAULT_LANCER_MODULES).find(
+      (m) => m.id === input.newThreadZone && !m.deleted && m.workflow,
+    );
+    return template ? (
+      <details className="module-workflow-preview">
+        <summary>当前模板 · {template.label}</summary>
+        <ol>
+          {template.workflow?.steps.map((step, i) => (
+            <li key={i}>{step.title}</li>
+          ))}
+        </ol>
+      </details>
+    ) : null;
+  }
   const session = input.threads.find((t) => t.session.id === input.selectedSessionId)?.session;
   const zone = conversationZoneId(session?.title ?? "", input.assistants?.modules);
   if (zone === "chat" || zone === "edu-research-group" || !session || !input.workspaceId)

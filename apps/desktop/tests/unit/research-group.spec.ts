@@ -106,6 +106,48 @@ async function setup(config: Partial<ResearchConfig> = {}) {
   };
 }
 
+test("only an explicit cumulative limit is kept in the template and removing a project limit preserves context", async () => {
+  const s = await setup();
+  await s.coordinator.pause(s.root);
+  expect(s.coordinator.snapshot().projects[0]!.memberTokenBudget).toBeUndefined();
+  const ctx = { maxInputTokens: 64000, compactAtPercent: 75 };
+  await s.coordinator.configure(
+    { knowledgeDir: s.kb, memberTokenBudget: 45000, contextPolicy: ctx },
+    s.root,
+  );
+  await s.coordinator.configure({ knowledgeDir: s.kb, contextPolicy: ctx }, s.root);
+  expect((await s.repository.load()).projects[0]).toMatchObject({ contextPolicy: ctx });
+  expect((await s.repository.load()).projects[0]!.memberTokenBudget).toBeUndefined();
+  const saved = await s.repository.load();
+  saved.config.memberTokenBudget = 8000000;
+  delete saved.config.customMemberBudget;
+  await s.repository.save(saved);
+  const restarted = new ResearchCoordinator(s.repository, s.host);
+  await restarted.load();
+  expect(restarted.snapshot().config.memberTokenBudget).toBeUndefined();
+  await restarted.configure({ knowledgeDir: s.kb, memberTokenBudget: 8000000 });
+  const reopened = new ResearchCoordinator(s.repository, s.host);
+  await reopened.load();
+  expect(reopened.snapshot().config.memberTokenBudget).toBe(8000000);
+});
+
+test("research members inherit their project's context policy and edits survive reopen", async () => {
+  const initial = { maxInputTokens: 64000, compactAtPercent: 65 };
+  const next = { maxInputTokens: 32000, compactAtPercent: 55 };
+  const s = await setup({ contextPolicy: initial });
+  await s.coordinator.pause(s.root);
+  expect(s.coordinator.projectFor(s.ref("reviewer"))?.contextPolicy).toEqual(initial);
+  await s.coordinator.configure({ knowledgeDir: s.kb, contextPolicy: next }, s.root);
+  const restored = await s.repository.load();
+  expect(restored.projects[0]?.contextPolicy).toEqual(next);
+  expect(restored.config.contextPolicy).toEqual(initial);
+  const project = restored.projects[0]!;
+  project.contextPolicy = { ...next, compactAtPercent: 100 };
+  expect(() => decodeResearchState(restored)).toThrow("压缩阈值");
+  delete project.contextPolicy;
+  expect(decodeResearchState(restored).projects[0]?.contextPolicy).toBeUndefined();
+});
+
 test("structured status does not disclose future peer checks after an earlier stage's own judgment", async () => {
   const s = await setup({
     workflowVersion: "fusion-v2",
@@ -1153,6 +1195,24 @@ test("fusion can accept a sound first draft after independent B judgment and act
       stage: "question",
       kind,
       content: body + body,
+      ...(role === "lead"
+        ? {
+            questions: [
+              {
+                id: "q1",
+                question: "怎样判断学生有没有给出依据？",
+                unit: "一条学生解释",
+                material: "课堂原答",
+                method: "比较理由",
+                path: "qualitative",
+                target: "design",
+                product: "研究问题",
+                sourceIds: [],
+                missing: "学生原答",
+              },
+            ],
+          }
+        : {}),
       refs,
       ...(verdict ? { verdict } : {}),
     }) as Promise<{ id: string }>;

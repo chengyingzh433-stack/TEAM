@@ -106,7 +106,6 @@ test("manuscript entry inventory checks real adopted files, preserves review lim
       BrowserWindow.getAllWindows()[0]!.setSize(1480, 1000),
     );
     const openProject = async () => {
-      await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
       await page
         .locator(`.research-project[data-project-id="${projectId}"] .research-project__name`)
         .click();

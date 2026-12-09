@@ -193,7 +193,11 @@ export interface ConversationOwner {
   submitComposer(
     sessionRef: SessionRef | undefined,
     textInput: string,
-    options?: { readonly deliverAs?: "steer" | "followUp"; readonly preserveComposer?: boolean },
+    options?: {
+      readonly allowCommands?: boolean;
+      readonly deliverAs?: "steer" | "followUp";
+      readonly preserveComposer?: boolean;
+    },
   ): Promise<DesktopAppState>;
   composerSubmitNeedsSenderView(sessionRef: SessionRef | undefined, textInput: string): boolean;
   submitComposerToSession(

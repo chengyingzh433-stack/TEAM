@@ -1,3 +1,4 @@
+import { openOptionalTemplates } from "../helpers/sidebar-templates";
 import { expect, test } from "@playwright/test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -101,6 +102,7 @@ export default function(pi) {
         .toBe(false);
     };
     const createCyz = async (prompt: string, version: string, updated: boolean) => {
+      await openOptionalTemplates(page);
       await page.getByRole("button", { name: "CYZ 论文工作台", exact: true }).click();
       await openNewThread(page);
       await page.getByLabel("New thread prompt").fill(prompt);
@@ -131,7 +133,7 @@ export default function(pi) {
     expect(oldWorkflow.method).toEqual(original);
     await page.screenshot({ path: test.info().outputPath("cyz-original-method.png") });
 
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
+    await page.getByRole("button", { name: "新建研究课题", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "配置课题组阶段与模型", exact: true });
     // Entering an unconfigured research zone opens its setup dialog before New thread.
     await expect(editor).toBeVisible();
@@ -230,7 +232,6 @@ export default function(pi) {
     expect(restored.researchGroups!.projects[0]!.members.map((member) => member.ref)).toEqual(
       fusion.members.map((member) => member.ref),
     );
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
     await page
       .locator(`.research-project[data-project-id="${fusion.id}"] .research-project__name`)
       .click();
@@ -238,6 +239,7 @@ export default function(pi) {
     await expect(panel.locator(".research-group-source").first()).toContainText(
       `方法 ${original.version}`,
     );
+    await openOptionalTemplates(page);
     await page.getByRole("button", { name: "CYZ 论文工作台", exact: true }).click();
     await page.locator(`[data-session-id="${oldCyz.sessionId}"]`).first().click();
     await expect(

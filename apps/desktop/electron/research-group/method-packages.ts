@@ -1,3 +1,11 @@
+import { acceptedTeachingDraft } from "../../contracts/teaching-inquiry";
+import {
+  decodeShareableMethod,
+  decodeMethodSelection,
+  type TeachingMethodCandidate,
+  type MethodSelection,
+} from "../../contracts/teaching-method-library";
+import type { ResearchProject, ResearchArtifact } from "../../contracts/research-group";
 import { createHash } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -529,4 +537,120 @@ export function checkResearchMethodPackage(
     boundary:
       "程序仅检查上下文和所列图片字节/阅读记录完整性，不判断方法适用或完整工具评分；读图记录保留声明者身份，不冒充程序视觉核验。image_paths可能不完整，正文图范围须另作内容审阅与显式补充。",
   };
+}
+
+/** Candidate provenance stays in its project. Only the five reviewed fields can enter the local catalog. */
+export function nominateTeachingMethod(
+  p: ResearchProject,
+  draft: ResearchArtifact,
+  review: ResearchArtifact,
+  raw: unknown,
+) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw Error("候选方法无效。");
+  const input = raw as Record<string, unknown>;
+  if (
+    Object.keys(input).some((k) => !["key", "anchor", "method"].includes(k)) ||
+    typeof input.key !== "string" ||
+    !/^[a-zA-Z0-9_-]{1,96}$/.test(input.key) ||
+    typeof input.anchor !== "string" ||
+    !input.anchor.trim() ||
+    input.anchor.length > 2000
+  )
+    throw Error("请提供稳定的方法标识和本版获审成果中可定位的原句。");
+  const at = draft.content.indexOf(input.anchor);
+  if (
+    at < 0 ||
+    draft.content.indexOf(input.anchor, at + 1) >= 0 ||
+    acceptedTeachingDraft(p, draft.stage)?.id !== draft.id ||
+    review.verdict !== "accept" ||
+    !review.refs.includes(draft.id) ||
+    !p.fusion?.tasks.some((t) => t.currentArtifactId === review.id)
+  )
+    throw Error("候选方法必须可定位到当前获审成果。");
+  const method = decodeShareableMethod(input.method);
+  const origin = {
+    artifactId: draft.id,
+    reviewId: review.id,
+    sha256: sha(draft.content),
+    start: at,
+    end: at + input.anchor.length,
+  };
+  const id = sha(JSON.stringify([p.id, input.key])).slice(0, 40);
+  const candidates = (p.methodCandidates ??= []);
+  const previous = candidates.filter((c) => c.id === id).at(-1);
+  if (
+    previous &&
+    isDeepStrictEqual(previous.origin, origin) &&
+    isDeepStrictEqual(previous.method, method)
+  )
+    return previous;
+  const candidate: TeachingMethodCandidate = {
+    id,
+    version: (previous?.version ?? 0) + 1,
+    method,
+    origin,
+    decisions: [],
+  };
+  candidates.push(candidate);
+  return candidate;
+}
+
+export function decideTeachingMethod(
+  p: ResearchProject,
+  selection: MethodSelection,
+  at: string,
+): void {
+  const item = p.methodCandidates?.find(
+    (m) => m.id === selection.id && m.version === selection.version,
+  );
+  if (!item) throw Error("本课题中没有这个候选版本。");
+  const last = item.decisions.at(-1)?.decision;
+  if (last === selection.decision) return;
+  if (last === "approve") throw Error("已收录版本固定；修改方法请提交新版本。");
+  const draft = p.artifacts.find((a) => a.id === item.origin.artifactId);
+  if (
+    selection.decision === "approve" &&
+    (!draft ||
+      acceptedTeachingDraft({ ...p, revision: draft.revision }, draft.stage)?.id !== draft.id ||
+      sha(draft.content) !== item.origin.sha256 ||
+      p.methodCandidates?.filter((c) => c.id === item.id).at(-1)?.version !== item.version)
+  )
+    throw Error("来源成果或候选版本已更新，请复核最新版本后决定。");
+  item.decisions.push({ decision: selection.decision, at });
+}
+
+export function validateTeachingCandidates(p: ResearchProject): void {
+  const versions = new Map<string, number>();
+  for (const c of p.methodCandidates ?? []) {
+    decodeShareableMethod(c.method);
+    const draft = p.artifacts.find((a) => a.id === c.origin.artifactId);
+    const review = p.artifacts.find((a) => a.id === c.origin.reviewId);
+    if (
+      !draft ||
+      !review ||
+      !review.refs.includes(draft.id) ||
+      draft.revision !== review.revision ||
+      review.kind !== "stage-review" ||
+      review.verdict !== "accept" ||
+      c.origin.sha256 !== sha(draft.content) ||
+      !Number.isSafeInteger(c.origin.start) ||
+      !Number.isSafeInteger(c.origin.end) ||
+      c.origin.start < 0 ||
+      c.origin.end > draft.content.length ||
+      c.origin.end <= c.origin.start ||
+      !/^[a-f0-9]{40}$/.test(c.id) ||
+      c.version !== (versions.get(c.id) ?? 0) + 1 ||
+      !Array.isArray(c.decisions)
+    )
+      throw Error("候选方法的原稿、定位或版本不一致。");
+    versions.set(c.id, c.version);
+    c.decisions.forEach((r, index) => {
+      decodeMethodSelection({ id: c.id, version: c.version, decision: r.decision });
+      if (
+        !Number.isFinite(Date.parse(r.at)) ||
+        (r.decision === "approve" && index !== c.decisions.length - 1)
+      )
+        throw Error("方法收录决定记录无效。");
+    });
+  }
 }

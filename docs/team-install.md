@@ -1,6 +1,6 @@
 # TEAM 安装、Pi 适配与数据保护
 
-TEAM 1.1.0-beta.2 提供 macOS Apple Silicon 未公证安装测试包，普通用户先看 [macOS 安装说明](team-macos-install.md)。下文保留源码和已有 Pi 适配方式。仓库带有 Pi SDK 依赖与锁文件；`pnpm install --frozen-lockfile` 安装应用运行所需的 Pi 引擎，不需要另装全局 Pi CLI。没有打包账号或模型权重，也不提供免费模型服务。
+TEAM 1.1.0-beta.3 提供 macOS Apple Silicon 未公证安装测试包，普通用户先看 [macOS 安装说明](team-macos-install.md)。下文保留源码和已有 Pi 适配方式。仓库带有 Pi SDK 依赖与锁文件；`pnpm install --frozen-lockfile` 安装应用运行所需的 Pi 引擎，不需要另装全局 Pi CLI。没有打包账号或模型权重，也不提供免费模型服务。
 
 ## 没有安装 Pi
 

@@ -12,7 +12,12 @@ import {
 } from "../../electron/research-group/research-paths";
 import { validatePaperArtifact } from "../../electron/research-group/paper-pipeline";
 import { decodeResearchState } from "../../electron/research-group/repository";
-import { ensureFusionStageTasks } from "../../electron/research-group/fusion-task-runtime";
+import { teachingPassageEvidence, type TeachingQuestion } from "../../contracts/teaching-inquiry";
+import { teachingPublication } from "../../electron/research-group/teaching-inquiry";
+import {
+  finishFusionNativeRun,
+  ensureFusionStageTasks,
+} from "../../electron/research-group/fusion-task-runtime";
 import {
   requestResearchDecision,
   researchTaskBlockers,
@@ -326,4 +331,132 @@ test("switching an existing S6 task in both directions recalculates numeric prer
   expect(() =>
     decodeResearchState({ version: 1, config: { knowledgeDir: "" }, projects: [p] }),
   ).not.toThrow();
+});
+
+test("a mixed teaching paper retains a paragraph based on an unchanged source and locates the paragraph requiring new evidence", async () => {
+  const { p, at } = await m3Project("review", "design");
+  p.teachingWorkflow = 1;
+  const qs: TeachingQuestion[] = [
+    {
+      id: "moves",
+      question: "讨论怎样进行？",
+      unit: "一次教师追问",
+      material: "观察记录A",
+      method: "编码互动",
+      target: "finding",
+      path: "qualitative",
+      product: "有界观察",
+      sourceIds: ["paper-a"],
+      missing: "",
+    },
+    {
+      id: "reasons",
+      question: "学生怎样解释？",
+      unit: "一条理由",
+      material: "解释记录B",
+      method: "概念与反例",
+      target: "finding",
+      path: "theoretical",
+      product: "条件化解释",
+      sourceIds: ["paper-b"],
+      missing: "",
+    },
+  ];
+  const lead = m3Activate(p, "lead");
+  const design = m3Artifact(p, "lead", "stage-draft", { questions: qs });
+  const mentor = m3Activate(p, "mentor");
+  m3Artifact(p, "mentor", "stage-review", { refs: [design.id], verdict: "accept" });
+  finishFusionNativeRun(p, "lead", lead.nativeRunId, at);
+  finishFusionNativeRun(p, "mentor", mentor.nativeRunId, at);
+  p.currentStage = "analysis";
+  ensureFusionStageTasks(p, at);
+  const analysisAttempt = m3Activate(p, "lead");
+  m3ReadSources(p, "lead", at);
+  const results: { questionId: string; recordId: string; passages: [string] }[] = [];
+  for (const [i, q] of qs.entries()) {
+    const form = record(i ? "theoretical" : "qualitative");
+    const src = q.sourceIds[0]!;
+    for (const e of form.evidence) {
+      e.sourceId = src;
+      e.locatorId = "text:" + src;
+    }
+    const saved = (await applyResearchPathTool(
+      p,
+      "lead",
+      { operation: "path-record", questionId: q.id, record: form },
+      at,
+    )) as { id: string };
+    results.push({
+      questionId: q.id,
+      recordId: saved.id,
+      passages: [
+        i ? "学生在此处提出了一条有动作依据的替代解释。" : "教师在第二次回答后追问了判断依据。",
+      ],
+    });
+  }
+  const body = results.map((r) => r.passages[0]).join("\n\n");
+  const writing = { ...p, currentStage: "writing" as const };
+  expect(() =>
+    teachingPublication(
+      writing,
+      "lead",
+      { kind: "stage-draft", content: "无对应句", questionResults: results },
+      ["paper-a", "paper-b"],
+      [],
+    ),
+  ).toThrow("定位");
+  const published = teachingPublication(
+    writing,
+    "lead",
+    { kind: "stage-draft", content: body, questionResults: results },
+    ["paper-a", "paper-b"],
+    [],
+  );
+  const analysis = m3Artifact(p, "lead", "stage-draft", { ...published, content: body });
+  expect(teachingPassageEvidence(p).map((x) => x.changed)).toEqual([false, false]);
+  const analysisMentor = m3Activate(p, "mentor");
+  m3Artifact(p, "mentor", "stage-review", { refs: [analysis.id], verdict: "accept" });
+  finishFusionNativeRun(p, "lead", analysisAttempt.nativeRunId, at);
+  finishFusionNativeRun(p, "mentor", analysisMentor.nativeRunId, at);
+  p.currentStage = "writing";
+  ensureFusionStageTasks(p, at);
+  m3Activate(p, "lead");
+  const previous = currentResearchPathRecord(p, results[1]!.recordId);
+  const changed = structuredClone(previous.input);
+  changed.theoretical!.arguments[0]!.competingExplanation =
+    "同一学生也可能了解概念，只是在画图时遇到困难。";
+  const amend = { operation: "path-record", questionId: "reasons", record: changed };
+  await expect(
+    applyResearchPathTool(p, "lead", { ...amend, recordId: results[0]!.recordId }, at),
+  ).rejects.toThrow("当前稿");
+  const amendment = (await applyResearchPathTool(p, "lead", amend, at)) as typeof previous;
+  expect(amendment.refines).toEqual({ manuscriptId: analysis.id, recordId: previous.id });
+  expect(previous.input.theoretical!.arguments[0]!.competingExplanation).not.toBe(
+    changed.theoretical!.arguments[0]!.competingExplanation,
+  );
+  const updated = [results[0]!, { ...results[1]!, recordId: amendment.id }];
+  const draft = m3Artifact(p, "lead", "stage-draft", {
+    ...teachingPublication(
+      p,
+      "lead",
+      { kind: "stage-draft", content: body, questionResults: updated },
+      ["paper-a", "paper-b"],
+      [],
+    ),
+    content: body,
+  });
+  expect(() =>
+    decodeResearchState({ version: 1, config: { knowledgeDir: "" }, projects: [p] }),
+  ).not.toThrow();
+  expect(() =>
+    assertNonNumericPublication(p, "mentor", { kind: "stage-review", verdict: "accept" }),
+  ).toThrow("同稿");
+  await expect(
+    applyResearchPathTool(p, "lead", { ...amend, recordId: previous.id }, at),
+  ).rejects.toThrow("当前稿");
+  expect(draft.questionResults![0]!.recordId).toBe(results[0]!.recordId);
+  p.evidence!.sources.find((s) => s.id === "paper-a")!.sha256 = "b".repeat(64);
+  expect(teachingPassageEvidence(p).map((x) => x.changed)).toEqual([true, false]);
+  expect(() => currentResearchPathRecord(p, results[0]!.recordId)).toThrow("过期");
+  expect(currentResearchPathRecord(p, results[1]!.recordId).questionId).toBe("reasons");
 });

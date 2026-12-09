@@ -2,11 +2,13 @@ import { ResearchCoordinator } from "../../electron/research-group/coordinator";
 import { expect, test } from "@playwright/test";
 import { mkdtemp, readFile, writeFile, mkdir, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { unzipSync, strFromU8 } from "fflate";
 import { XMLValidator } from "fast-xml-parser";
 import { ResearchRepository, decodeResearchState } from "../../electron/research-group/repository";
+import { readDocxReviewBody } from "../../electron/research-group/material-import";
+import { createResearchDocx } from "../../electron/research-group/paper-docx";
 import {
   RESEARCH_ROLES,
   decodeResearchAction,
@@ -55,7 +57,8 @@ async function fixture() {
 function unpack(bytes: Uint8Array) {
   const parts = unzipSync(bytes);
   for (const [name, value] of Object.entries(parts))
-    expect(XMLValidator.validate(strFromU8(value)), name).toBe(true);
+    if (name.endsWith(".xml") || name.endsWith(".rels"))
+      expect(XMLValidator.validate(strFromU8(value)), name).toBe(true);
   return {
     document: strFromU8(parts["word/document.xml"]!),
     styles: strFromU8(parts["word/styles.xml"]!),
@@ -96,6 +99,11 @@ test("DOCX persists editable headings, linked TOC, Chinese styles and exact nume
   expect(document).toContain("a &amp; b &lt; c");
   expect(document).toContain("本轮接受稿");
   expect(document).toContain("（张三，2024）");
+  const html = await readFile(files.html, "utf8");
+  expect(html).toContain("（张三，2024）");
+  expect(html).not.toContain("[SRC:s1]");
+  expect(html).not.toContain(original.id);
+  expect(await readFile(files.markdown, "utf8")).toBe(original.content + "\n");
   expect(document).toContain("观察研究");
   expect(document).not.toContain("另一版本");
   const provenance = JSON.parse(await readFile(files.provenance, "utf8")) as Record<
@@ -123,6 +131,143 @@ test("review export marks missing sources and preserves acceptance state and all
   const again = await s.repository.writeFinalPaper(s.project, s.manuscript, "review");
   expect(again.docx).not.toBe(files.docx);
   expect(unpack(await readFile(files.docx!))).toEqual(unpack(await readFile(again.docx!)));
+});
+
+test("an accepted classroom sheet opens with the teacher's instructions and keeps empty recording rows", async () => {
+  const { project, manuscript } = await fixture();
+  project.teachingWorkflow = 1;
+  project.goal = "tool";
+  manuscript.stage = "design";
+  manuscript.content =
+    "# 话轮观察表\n\n每次记录两句相邻发言。\n\n|原话|回应|\n|---|---|\n|我同意|附和|\n| | |\n\n待教师试用。";
+  const doc = unpack(createResearchDocx(project, manuscript, "accepted")).document;
+  expect(doc).toMatch(/<w:body><w:p><w:pPr><w:pStyle w:val="Title"\/><\/w:pPr>.*?话轮观察表/);
+  expect(doc).not.toContain("目录");
+  expect(doc).not.toContain("本轮接受稿");
+  expect(doc).not.toContain("附录：来源与计算对应");
+  expect(doc.match(/<w:tr>/g)).toHaveLength(3);
+  expect(doc).toContain("待教师试用。");
+});
+
+test("a fixed paper checks the delivered Word bytes before writing an accepted copy and keeps located findings on the review copy", async () => {
+  const s = await fixture();
+  s.project.scope = "paper";
+  s.project.goal = "paper";
+  const task = "**A2　匀速拉杆。** 图示水平导轨的俯视图。请说明杆受磁力的方向。";
+  s.manuscript.content = "# 解释任务研究\n## 学生用题本\n" + task + "\n![拉杆图](缺少的拉杆图.png)";
+  await expect(s.repository.writeFinalPaper(s.project, s.manuscript)).rejects.toThrow(
+    /《学生用题本》正文第 \d+ 段.*可独立作答/s,
+  );
+  const deliveries = join(s.workspace, ".lancer", "research-groups", s.project.id);
+  await expect(readdir(deliveries)).rejects.toMatchObject({ code: "ENOENT" });
+  const files = await s.repository.writeFinalPaper(s.project, s.manuscript, "review");
+  const word = readDocxReviewBody(await readFile(files.docx!));
+  expect(word.graphic).toBe("none");
+  const record = JSON.parse(await readFile(files.provenance, "utf8")) as {
+    docxFigureReview: { findings: { line: number }[] };
+    paperImageIssues: { line: number; reason: string }[];
+  };
+  expect(record.docxFigureReview.findings).toEqual([
+    expect.objectContaining({
+      code: "figure-not-found",
+      section: "学生用题本",
+      remedy: expect.stringContaining("可独立作答"),
+    }),
+  ]);
+  expect(word.paragraphs[record.docxFigureReview.findings[0]!.line - 1]?.text).toBe(task);
+  expect(record.paperImageIssues).toEqual([
+    { line: 4, reason: expect.stringContaining("没有可读取的本地图片") },
+  ]);
+  expect(await readFile(files.markdown, "utf8")).toContain("![拉杆图](缺少的拉杆图.png)");
+
+  const revised: ResearchArtifact = {
+    ...s.manuscript,
+    id: randomUUID(),
+    kind: "stage-revision",
+    refs: [s.manuscript.id],
+    content:
+      "# 解释任务研究\n## 学生用题本\n两条水平平行导轨左端接电阻，右侧导电杆向右滑动。磁场垂直纸面向里，回路闭合。请说明杆受磁力的方向。\n## 资料来源\n外部文献图1比较了两类解释。另附延伸阅读链接 https://example.org/illustration 。",
+  };
+  s.project.artifacts.push(revised);
+  const accepted = await s.repository.writeFinalPaper(s.project, revised);
+  const final = JSON.parse(await readFile(accepted.provenance, "utf8")) as typeof record;
+  expect(final.docxFigureReview.findings).toEqual([]);
+  expect(await readdir(deliveries)).toHaveLength(2);
+});
+
+test("both exercise forms receive the same verified local diagram in Word and the copied Markdown bundle", async () => {
+  const s = await fixture();
+  const sourceDir = join(s.workspace, "本地研究稿");
+  const relativePath = "附图/拉杆 图.png";
+  await mkdir(join(sourceDir, "附图"), { recursive: true });
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAA+gAAADIAQAAAABTnPbiAAAAiElEQVR42u3boREAIAwEwdB/s7hI0LgYCGKvgZ0v4GN1FnQ6nU6n0+l0Op1Op9PpJX3G08ap57V9WdhOp9PpdDqdTqfT6XQ6nU6n0+l0Op1Op9PpdDqdTqfT6XQ6nU6n0+l0Op1Op9PpdDqdTqfT6XT6D3rv978nOp1Op9PpdDqdTqfT6fSf9Q2d6Garz15gjAAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  await writeFile(join(sourceDir, relativePath), png);
+  const sourceFile = join(sourceDir, "拉杆任务.markdown");
+  const source = [
+    "# 科学解释任务",
+    "## A卷独立作答",
+    "图示水平导轨的俯视图。请给出杆受磁力方向。",
+    '![A卷的a、b端与速度方向](<附图/拉杆 图.png> "拉杆俯视图 & 说明")',
+    "",
+    "## B卷独立作答",
+    "根据下图说明电流方向。",
+    "![B卷的a、b端与速度方向][共用装置]",
+    "",
+    "[共用装置]: <附图/拉杆 图.png>",
+  ].join("\n");
+  s.manuscript.content = source;
+  await writeFile(sourceFile, source);
+  s.project.evidence = {
+    directory: sourceDir,
+    datasets: [],
+    sources: [
+      {
+        id: "s1",
+        kind: "manuscript",
+        title: "拉杆任务",
+        authors: "任课组",
+        year: "2026",
+        url: "",
+        access: "provided-text",
+        file: sourceFile,
+        sha256: createHash("sha256").update(source).digest("hex"),
+      },
+    ],
+  };
+  const files = await s.repository.writeFinalPaper(s.project, s.manuscript);
+  const output = await readFile(files.docx!);
+  const packed = unzipSync(output);
+  const { document } = unpack(output);
+  expect(document.match(/<wp:inline>/g)).toHaveLength(2);
+  expect(document.match(/r:embed="image1"/g)).toHaveLength(2);
+  expect(document).toContain('descr="A卷的a、b端与速度方向"');
+  expect(document).toContain('descr="B卷的a、b端与速度方向"');
+  expect(document).toContain("拉杆俯视图 &amp; 说明");
+  expect(document).not.toContain("![");
+  expect(document).not.toContain("[共用装置]:");
+  expect(document).toContain('<wp:extent cx="5731510" cy="1146302"/>');
+  expect(strFromU8(packed["word/_rels/document.xml.rels"]!)).toContain('Target="media/image1.png"');
+  expect(strFromU8(packed["[Content_Types].xml"]!)).toContain('ContentType="image/png"');
+  expect(Object.keys(packed).filter((name) => name.startsWith("word/media/"))).toEqual([
+    "word/media/image1.png",
+  ]);
+  expect(Buffer.from(packed["word/media/image1.png"]!)).toEqual(png);
+  expect(readDocxReviewBody(output).graphic).toBe("object");
+  expect(await readFile(join(dirname(files.markdown), relativePath))).toEqual(png);
+  expect(await readFile(files.markdown, "utf8")).toBe(source + "\n");
+  const provenance = JSON.parse(await readFile(files.provenance, "utf8")) as {
+    paperImages: { path: string; sha256: string }[];
+    paperImageIssues: unknown[];
+    docxFigureReview: { findings: unknown[] };
+  };
+  expect(provenance.paperImages).toEqual([
+    { path: relativePath, sha256: createHash("sha256").update(png).digest("hex") },
+  ]);
+  expect(provenance.paperImageIssues).toEqual([]);
+  expect(provenance.docxFigureReview.findings).toEqual([]);
 });
 test("storage failure rejects without replacing obstructing bytes and permits a later fresh attempt", async () => {
   const s = await fixture();

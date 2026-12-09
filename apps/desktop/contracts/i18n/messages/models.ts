@@ -26,6 +26,8 @@ export const modelsMessages = defineMessages(
     "providers.attentionDescription":
       "Your default model uses this provider, but it is not connected.",
     "providers.connected": "Connected",
+    "providers.accounts": "Signed-in accounts",
+    "providers.accountsManage": "Manage sign-ins",
     "providers.connectedDescription": "TEAM picks models from connected providers first.",
     "providers.noneConnected": "No providers connected yet. Sign in or add an API key below.",
     "providers.available": "Available",
@@ -47,8 +49,7 @@ export const modelsMessages = defineMessages(
     "providers.statusConnected": "Connected",
     "providers.statusNotConnected": "Not connected",
 
-    "providers.hint.openai-codex":
-      "ChatGPT Plus / Pro subscription (Codex). Signs in through the browser.",
+    "providers.hint.openai-codex": "Legacy login. For a new account, use the OpenAI sign-in above.",
     "providers.hint.xai": "SuperGrok or X Premium subscription via device code, or an xAI API key.",
     "providers.hint.anthropic": "Claude Pro / Max subscription, or an Anthropic API key.",
     "providers.hint.github-copilot": "GitHub Copilot subscription via device code.",
@@ -58,7 +59,7 @@ export const modelsMessages = defineMessages(
     "providers.hint.moonshotai": "Moonshot (Kimi) API key from platform.moonshot.ai.",
     "providers.hint.moonshotai-cn":
       "Moonshot (Kimi) API key from platform.moonshot.cn (mainland China).",
-    "providers.hint.openai": "OpenAI API key (billed per token, separate from ChatGPT).",
+    "providers.hint.openai": "Sign in with ChatGPT, or use a separately billed OpenAI API key.",
     "providers.hint.google": "Gemini API key from Google AI Studio.",
     "providers.hint.zai-coding-cn": "Zhipu GLM Coding plan key (mainland China).",
     "providers.hint.qwen-token-plan-cn": "Alibaba Qwen token plan key (mainland China).",
@@ -114,6 +115,8 @@ export const modelsMessages = defineMessages(
     "providers.attentionTitle": "需要处理",
     "providers.attentionDescription": "你的默认模型使用此提供商，但它尚未连接。",
     "providers.connected": "已连接",
+    "providers.accounts": "已登录的账号",
+    "providers.accountsManage": "管理登录账号",
     "providers.connectedDescription": "TEAM 会优先从已连接的提供商中选择模型。",
     "providers.noneConnected": "尚未连接任何提供商。请在下方登录或添加 API 密钥。",
     "providers.available": "可连接",
@@ -134,7 +137,7 @@ export const modelsMessages = defineMessages(
     "providers.statusConnected": "已连接",
     "providers.statusNotConnected": "未连接",
 
-    "providers.hint.openai-codex": "ChatGPT Plus / Pro 订阅（Codex），通过浏览器登录。",
+    "providers.hint.openai-codex": "旧版登录。新账号请使用上方的 OpenAI 登录。",
     "providers.hint.xai": "SuperGrok 或 X Premium 订阅（设备码登录），也可使用 xAI API 密钥。",
     "providers.hint.anthropic": "Claude Pro / Max 订阅，也可使用 Anthropic API 密钥。",
     "providers.hint.github-copilot": "GitHub Copilot 订阅（设备码登录）。",
@@ -144,7 +147,7 @@ export const modelsMessages = defineMessages(
     "providers.hint.moonshotai": "Moonshot（Kimi）国际站 API 密钥，在 platform.moonshot.ai 获取。",
     "providers.hint.moonshotai-cn":
       "Moonshot（Kimi）国内站 API 密钥，在 platform.moonshot.cn 获取。",
-    "providers.hint.openai": "OpenAI API 密钥（按 token 计费，与 ChatGPT 订阅分开）。",
+    "providers.hint.openai": "使用 ChatGPT 账号登录，也可使用单独计费的 OpenAI API 密钥。",
     "providers.hint.google": "Gemini API 密钥，在 Google AI Studio 获取。",
     "providers.hint.zai-coding-cn": "智谱 GLM Coding 套餐密钥（国内）。",
     "providers.hint.qwen-token-plan-cn": "阿里云通义千问 Token 套餐密钥（国内）。",

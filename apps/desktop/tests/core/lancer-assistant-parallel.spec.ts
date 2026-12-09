@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { approveFixtureTool } from "../helpers/tool-approval";
 import {
@@ -12,7 +12,7 @@ import {
   writeProjectExtension,
 } from "../helpers/electron-app";
 
-test("assistant ownership, independent parallel runs, live orb output and saved joins", async () => {
+test("project conversations, independent parallel runs, live orb output and saved joins", async () => {
   test.setTimeout(120_000);
   const profile = await makeUserDataDir(),
     agentDir = join(profile, "agent"),
@@ -85,26 +85,6 @@ export default function(pi) {
     await page.getByRole("button", { name: "Start thread", exact: true }).click();
     await expect(page.locator(".process-assistant")).toContainText("SAVED_REPLY");
     await expect(page.getByPlaceholder("搜索会话")).toHaveCount(0);
-    const assistant = page.getByLabel("选择助手：Lancer", { exact: true });
-    await assistant.click({ button: "right" });
-    await expect(page.getByRole("menu", { name: "Lancer的助手操作" })).toBeVisible();
-    await page.keyboard.press("ArrowDown");
-    await expect(page.getByRole("menuitem", { name: "删除", exact: true })).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(assistant).toBeFocused();
-    await assistant.press("Shift+F10");
-    await page.getByRole("menuitem", { name: "重命名", exact: true }).click();
-    await expect(page.getByRole("dialog")).toHaveAccessibleName("重命名 AI 助手");
-    await page.getByLabel("名称", { exact: true }).fill("今晚的助手");
-    await page.getByRole("button", { name: "保存", exact: true }).click();
-    await page.getByLabel("编辑助手：今晚的助手", { exact: true }).click();
-    await page
-      .locator('input[type="file"]')
-      .setInputFiles(
-        resolve("apps/desktop/src/features/conversation/lancer-process/avatars/a0.png"),
-      );
-    await page.getByRole("button", { name: "保存", exact: true }).click();
-    await expect(page.getByLabel("选择助手：今晚的助手", { exact: true })).toBeVisible();
     const parent = await getDesktopState(page);
     await page.getByTestId("launch-parallel-tasks").click();
     await page.getByLabel("任务 1", { exact: true }).fill("worker-A");
@@ -274,15 +254,14 @@ export default function(pi) {
       testMode: "foreground",
     });
     const restarted = await harness.firstWindow();
-    await expect(restarted.getByLabel("选择助手：今晚的助手", { exact: true })).toBeVisible();
+    await expect(restarted.getByRole("button", { name: "新建项目" })).toBeVisible();
     await expect(restarted.locator('[data-event-type="merge"]')).toHaveCount(2);
     await expect(restarted.locator("[data-flight-head], [data-flight-landing]")).toHaveCount(0);
     expect((await getDesktopState(restarted)).orchestrationChildren.map((c) => c.id)).toEqual(
       before.orchestrationChildren.map((c) => c.id),
     );
-    for (const module of ["论文查询", "GitHub 研究", "Lancer 自举", "常态会话"]) {
-      await restarted.getByRole("button", { name: module, exact: true }).click();
-      await openNewThread(restarted);
+    for (const module of ["资料整理", "观察记录", "访谈提纲", "研究笔记"]) {
+      await restarted.getByRole("button", { name: "新建对话", exact: true }).click();
       await restarted.getByLabel("New thread prompt").fill(`${module}验收`);
       await restarted.getByRole("button", { name: "Start thread", exact: true }).click();
       await expect(restarted.locator(".process-assistant").last()).toContainText("SAVED_REPLY");
@@ -362,7 +341,7 @@ export default function(pi) {
       visibleCurve: true,
     });
     await harness.electronApp.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()[0]!.setContentSize(1180, 520),
+      BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 520),
     );
     await branch.evaluate((path) => {
       const area = path.closest<HTMLElement>(".process-tree-scroll")!;
@@ -371,7 +350,8 @@ export default function(pi) {
         `[data-anchor-key="${path.getAttribute("data-source-key")}"]`,
       )!;
       area.scrollLeft = 0;
-      tree.scrollTop = source.offsetTop + 8;
+      tree.scrollTop +=
+        source.getBoundingClientRect().bottom - tree.getBoundingClientRect().top + 2;
     });
     await expect
       .poll(readBranch)
@@ -396,46 +376,13 @@ export default function(pi) {
     await expect(restarted.locator('[data-curve-kind="reference"]')).toHaveCount(0);
     await restarted.getByTestId("process-global-flow").click();
     await expect(restarted.locator(`[data-curve-id="${branchId}"]`)).toHaveCount(1);
-    await restarted.getByLabel("添加 AI 助手", { exact: true }).click();
-    await restarted.getByLabel("名称", { exact: true }).fill("临时助手");
-    await restarted.getByRole("button", { name: "保存", exact: true }).click();
-    await restarted.getByLabel("选择助手：临时助手", { exact: true }).click();
-    await expect(restarted.getByLabel("会话所属助手")).toHaveValue(/.+/);
-    await expect
-      .poll(async () => {
-        const state = await getDesktopState(restarted);
-        return state.assistants?.owners[`${state.selectedWorkspaceId}:${state.selectedSessionId}`];
-      })
-      .toBe(
-        (await getDesktopState(restarted)).assistants!.profiles.find((p) => p.name === "临时助手")!
-          .id,
-      );
-    const temporaryConversation = (await getDesktopState(restarted)).selectedSessionId;
-    await restarted.getByLabel("编辑助手：临时助手", { exact: true }).click({ button: "right" });
-    await restarted.screenshot({ path: test.info().outputPath("assistant-context-menu.png") });
-    await restarted.getByRole("menuitem", { name: "删除", exact: true }).click();
-    await expect(restarted.getByRole("dialog")).toHaveAccessibleName("删除 AI 助手");
-    await restarted.getByRole("button", { name: "关闭", exact: true }).click();
-    await expect(restarted.getByLabel("选择助手：临时助手", { exact: true })).toBeVisible();
-    await restarted.getByLabel("选择助手：临时助手", { exact: true }).click({ button: "right" });
-    await restarted.getByRole("menuitem", { name: "删除", exact: true }).click();
-    await restarted.getByLabel("接收会话的助手").selectOption("lancer");
-    await restarted.getByRole("button", { name: "转交并删除助手", exact: true }).click();
-    await expect(restarted.getByLabel("选择助手：临时助手", { exact: true })).toHaveCount(0);
-    const transferred = await getDesktopState(restarted);
-    expect(
-      transferred.workspaces.flatMap((w) => w.sessions).some((s) => s.id === temporaryConversation),
-    ).toBe(true);
-    expect(
-      transferred.assistants!.owners[`${transferred.selectedWorkspaceId}:${temporaryConversation}`],
-    ).toBe("lancer");
     await restarted.keyboard.press(process.platform === "darwin" ? "Meta+," : "Control+,");
     await restarted.getByRole("button", { name: "Appearance", exact: true }).click();
     await restarted.getByRole("radio", { name: "Dark", exact: true }).click();
     await restarted.getByRole("button", { name: "Back to app", exact: true }).click();
     await expect(restarted.getByTestId("lancer-process-surface")).toBeVisible();
     await expect(restarted.locator("html")).toHaveClass(/dark/);
-    await expect(restarted.locator(".lhc")).toHaveCount(8);
+    await expect(restarted.locator(".lhc")).toHaveCount(7);
     await restarted.screenshot({ path: test.info().outputPath("four-modules-dark.png") });
     await restarted.getByTestId("sidebar-toggle").click();
     await expect(restarted.locator(".shell-sidebar")).toBeHidden();

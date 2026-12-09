@@ -1,3 +1,4 @@
+import { setResearchMemberBudget } from "../helpers/research-member-budget";
 import { expect, test } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,7 +13,6 @@ import {
   launchDesktop,
   makeUserDataDir,
   makeWorkspace,
-  openNewThread,
   seedAgentDir,
 } from "../helpers/electron-app";
 import { writeResearchFusionProvider } from "../helpers/research-fusion-provider";
@@ -180,8 +180,7 @@ for (const goal of ["design", "paper"] as const)
       await harness.electronApp.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0]!.setSize(1480, 980),
       );
-      await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
-      await openNewThread(page);
+      await page.getByRole("button", { name: "新建研究课题", exact: true }).click();
       const editor = page.getByRole("dialog", { name: "配置课题组阶段与模型", exact: true });
       await expect(editor.getByLabel("研究流程版本", { exact: true })).toHaveValue("fusion-v2");
       await editor.getByLabel("课程知识库目录", { exact: true }).fill(fixture.kb);
@@ -190,7 +189,7 @@ for (const goal of ["design", "paper"] as const)
       await editor.getByLabel("本轮研究目标", { exact: true }).selectOption(goal);
       await editor.getByLabel("研究路径", { exact: true }).selectOption("quantitative");
       // Explicit fixture allowance, no external-provider calls or billing.
-      await editor.getByLabel("成员 Token 上限", { exact: true }).fill("500000");
+      await setResearchMemberBudget(editor, "500000");
       for (let index = 0; index < FUSION_STAGE_IDS.length; index++)
         for (const role of RESEARCH_ROLES) {
           const modelId =

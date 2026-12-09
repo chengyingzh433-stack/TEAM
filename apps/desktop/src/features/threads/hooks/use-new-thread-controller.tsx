@@ -38,7 +38,6 @@ import { resolveRepoWorkspaceId } from "../../../../contracts/workspace-roots";
 import { shouldKeepNewThreadDraft } from "../new-thread-draft";
 
 interface UseNewThreadControllerParams {
-  readonly assistantId?: string;
   readonly lancerZone?: string;
   readonly api: PiDesktopApi | undefined;
   readonly snapshot: DesktopAppState | null;
@@ -336,7 +335,6 @@ export function useNewThreadController(params: UseNewThreadControllerParams) {
     }
     const input: StartThreadInput = {
       rootWorkspaceId,
-      assistantId: params.assistantId,
       lancerZone: params.lancerZone,
       environment,
       prompt,
@@ -371,7 +369,6 @@ export function useNewThreadController(params: UseNewThreadControllerParams) {
     attachments,
     environment,
     modelOnboarding.requiresModelSelection,
-    params.assistantId,
     params.lancerZone,
     prompt,
     resolvedModelId,

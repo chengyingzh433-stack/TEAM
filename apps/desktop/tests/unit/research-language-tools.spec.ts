@@ -25,7 +25,11 @@ import {
   finishFusionNativeRun,
 } from "../../electron/research-group/fusion-task-runtime";
 import { applyResearchChange, setResearchInput } from "../../electron/research-group/task-graph";
-import { isCurrentResearchArtifact } from "../../electron/research-group/paper-pipeline";
+import {
+  isCurrentResearchArtifact,
+  validatePaperArtifact,
+} from "../../electron/research-group/paper-pipeline";
+import { scopedResearchPublicationContent } from "../../electron/research-group/research-task-scope";
 import { researchHash } from "../../electron/research-group/materials";
 
 const BASE =
@@ -342,6 +346,63 @@ test("new manuscripts and actual substantive judgments cannot inherit a prior se
   f.review("reviewer", "substantive-change");
   expect(() => f.accept()).toThrow(/content-review-required/);
   expect(f.p.languageRevisions).toHaveLength(2);
+  const failed = f.revision();
+  const check = f.tool("lead", { operation: "language-check", languageRevisionId: failed.id });
+  expect(check).toMatchObject({
+    recovery: {
+      disputedUnits: [
+        { reason: expect.any(String), unitIds: failed.programReport.units.map((u) => u.id) },
+      ],
+      publishFields: {
+        operation: "publish",
+        kind: "stage-revision",
+        revision: 1,
+        stage: "writing",
+        languageBaselineId: f.baseline.id,
+        languageScopeId: f.scope.id,
+        refs: [newer.id],
+      },
+    },
+  });
+  expect(f.revision()).toBe(failed);
+  expect(newer.content).toContain("会显著促进");
+  const corrected = BASE.replace("可能有关", "可能存在关联");
+  const source = f.p.evidence!.sources[0]!;
+  f.p.events.push({
+    id: "fixture-source-read",
+    type: "source-read",
+    at: f.at,
+    role: "lead",
+    revision: 1,
+    sourceId: source.id,
+    sourceSha256: source.sha256,
+    detail: "已读的指定原稿夹具",
+  });
+  const request = {
+    ...(check as { recovery: { publishFields: Record<string, unknown> } }).recovery.publishFields,
+    sourceIds: [source.id],
+    content: corrected,
+    scopeEdits: [{ start: 0, end: BASE.length, replacement: corrected }],
+  };
+  expect(() => validatePaperArtifact(f.p, "lead", request)).not.toThrow();
+  const repaired = f.publish(
+    "lead",
+    "stage-revision",
+    scopedResearchPublicationContent(f.p, request),
+  );
+  f.tool("lead", {
+    operation: "language-register",
+    scopeId: f.scope.id,
+    baselineId: f.baseline.id,
+    artifactId: repaired.id,
+  });
+  expect(f.revision().semanticReviews).toEqual([]);
+  expect(() => f.accept()).toThrow("needs-review");
+  f.readBoth("lead");
+  f.review("lead");
+  f.readBoth("reviewer");
+  f.review("reviewer");
+  expect(() => f.accept()).not.toThrow();
 });
 test("model arguments cannot forge user authorization, skip identity or an expanded chapter boundary", () => {
   const f = fixture();

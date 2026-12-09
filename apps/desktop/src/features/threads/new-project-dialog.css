@@ -1,0 +1,60 @@
+.team-project-dialog {
+  width: min(390px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-2xl);
+  background: var(--surface);
+  color: var(--text-strong);
+}
+.team-project-dialog::backdrop {
+  background: var(--scrim);
+}
+.team-project-dialog form {
+  padding: 22px;
+}
+.team-project-dialog h2 {
+  margin: 0 0 20px;
+  font-size: 20px;
+  line-height: 1.25;
+}
+.team-project-dialog label {
+  display: grid;
+  gap: 7px;
+  font-weight: var(--font-semibold);
+}
+.team-project-dialog input {
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-muted);
+  color: inherit;
+  font: inherit;
+  font-weight: normal;
+}
+.team-project-dialog__hint {
+  margin: 7px 0 16px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.team-project-dialog__folder {
+  width: 100%;
+  min-height: 42px;
+  justify-content: flex-start;
+}
+.team-project-dialog__folder svg:last-child {
+  margin-inline-start: auto;
+  color: var(--muted);
+}
+.team-project-dialog footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 14px;
+}
+.team-project-dialog [role="alert"] {
+  color: var(--error-ink);
+  overflow-wrap: anywhere;
+}

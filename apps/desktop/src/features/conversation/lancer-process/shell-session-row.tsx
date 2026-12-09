@@ -1,17 +1,16 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { ProcessFixture, ProcessSurfaceActions } from "./process-types";
-import type { LancerAssistantsState } from "../../../../contracts/lancer-assistants";
+
 import type { ThreadMenuState } from "../../threads/hooks/use-thread-actions";
 import type { ThreadListEntry } from "../../threads/thread-groups";
-import { ShellAssistantAvatar } from "./assistant-avatar";
+
 import { PinIcon } from "../../../ui/icons";
 import { SessionMenu } from "./session-menu";
 
 export function ShellSessionRow({
   session,
   index,
-  active,
   commandHeld,
   actions,
   threadMenu,
@@ -23,7 +22,6 @@ export function ShellSessionRow({
 }: {
   readonly session: ProcessFixture["sidebar"][number]["sessions"][number];
   readonly index: number;
-  readonly active?: LancerAssistantsState["profiles"][number];
   readonly commandHeld: boolean;
   readonly actions: ProcessSurfaceActions;
   readonly threadMenu?: ThreadMenuState;
@@ -87,7 +85,6 @@ export function ShellSessionRow({
           if (!sortable.isDragging) actions.onSelectSession(session.id);
         }}
       >
-        <ShellAssistantAvatar identity={active?.id ?? session.actor} avatar={active?.avatar} />
         {commandHeld && index < 9 ? (
           <span className="shell-sidebar__shortcut" aria-hidden="true">
             {index + 1}

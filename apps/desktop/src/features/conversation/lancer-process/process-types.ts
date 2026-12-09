@@ -51,6 +51,7 @@ export interface ProcessSidebarGroup {
   readonly sessions: readonly {
     readonly id: string;
     readonly sessionId?: string;
+    readonly projectId?: string;
     readonly pinned?: boolean;
     readonly actor: string;
     readonly title: string;
@@ -127,7 +128,7 @@ export interface ProcessFixture {
   readonly centeredTree?: boolean;
   readonly archivedSessions?: readonly ArchivedConversation[];
   readonly assistants?: import("../../../../contracts/lancer-assistants").LancerAssistantsState;
-  readonly assistantId?: string;
+  readonly projects?: readonly import("../../../../contracts/desktop-state").WorkspaceRecord[];
   readonly sidebarCollapsed?: boolean;
   readonly laneSummary?: string;
   readonly minimumGraphHeight?: number;
@@ -165,7 +166,6 @@ export interface ProcessViewState {
 export interface ProcessSurfaceActions {
   readonly onReorderPinnedSessions?: (ids: readonly string[]) => Promise<void>;
   readonly onArchiveSession?: (id: string, restore?: boolean) => Promise<void>;
-  readonly onSelectAssistant?: (id: string) => void;
   readonly onRenameSession?: (id: string, title: string) => Promise<void>;
   readonly onAssistantAction?: (
     action: import("../../../../contracts/lancer-assistants").LancerAction,
@@ -177,7 +177,7 @@ export interface ProcessSurfaceActions {
   readonly onSelectEvent: (id: string, hover?: boolean) => void;
   readonly onSelectSession: (id: string) => void;
   readonly onLaunch?: () => void;
-  readonly onNewThread?: (zone?: string) => void;
+  readonly onNewThread?: (zone?: string, projectId?: string) => void;
   readonly onOpenTools?: () => void;
   readonly onToggleMaximize?: () => void;
   readonly onSelectModel?: (actor: string) => void;

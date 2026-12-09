@@ -34,12 +34,15 @@ export function projectResearchMaterialAdoptionImpact(
   const graph = project.fusion;
   const current = (id: string) => id.startsWith(`v${project.revision}:`);
   const data = category === "data" && project.workflowVersion === "fusion-v2";
+  const legacyData = data && !project.teachingWorkflow;
+  const opensDataGate = data && !project.evidence?.datasets.length;
   // Adoption allocates a fresh dataset identity, so it cannot already be the frozen plan's dataset.
   const requiresDesignReview =
-    data && ["design", "analysis", "writing", "audit"].includes(project.currentStage ?? "");
-  const changedInputIds = data
-    ? ["implementation-material", ...(requiresDesignReview ? ["design-material-fit"] : [])]
-    : [];
+    legacyData && ["design", "analysis", "writing", "audit"].includes(project.currentStage ?? "");
+  const changedInputIds =
+    legacyData || opensDataGate
+      ? ["implementation-material", ...(requiresDesignReview ? ["design-material-fit"] : [])]
+      : [];
   const hasImplementation = !!graph?.inputs.some(
     (input) => input.inputId === "implementation-material",
   );
@@ -51,7 +54,7 @@ export function projectResearchMaterialAdoptionImpact(
           (current(task.id) &&
             (requiresDesignReview
               ? ["design", "analysis", "writing", "audit"].includes(task.stage)
-              : data &&
+              : legacyData &&
                 hasImplementation &&
                 ["analysis", "writing", "audit"].includes(task.stage))),
       )
@@ -136,7 +139,7 @@ export function projectResearchMaterialAdoptionImpact(
     reason: requiresDesignReview
       ? "新增数据将从设计适配复核继续，并重审相关分析、写作与终审；原分析计划和历史成果保留。"
       : data
-        ? "新增数据更新实际材料条件；已存在的分析及其下游任务按依赖重审，不自动重新裁定研究问题。"
+        ? "已取得数据，可核对字段与分析登记。保留已获审方案；分析按实际使用的材料记录依赖。"
         : "新增可读来源，不替换原采用身份，不自动使旧成果失效；实际阅读和支持判断另行记录。",
   };
 }

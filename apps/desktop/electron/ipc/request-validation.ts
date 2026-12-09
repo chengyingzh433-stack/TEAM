@@ -248,7 +248,6 @@ export function expectStartThreadInput(value: unknown): StartThreadInput {
     throw new TypeError("input.environment must be local or worktree");
   }
   return {
-    assistantId: expectOptionalNonEmptyString(record.assistantId, "input.assistantId"),
     lancerZone: expectOptionalNonEmptyString(record.lancerZone, "input.lancerZone"),
     rootWorkspaceId: expectNonEmptyString(record.rootWorkspaceId, "input.rootWorkspaceId"),
     environment,
@@ -435,6 +434,9 @@ export function expectComposerAttachments(
       return {
         ...common,
         kind: "image" as const,
+        ...(record.fsPath !== undefined
+          ? { fsPath: expectNonEmptyString(record.fsPath, `${itemName}.fsPath`) }
+          : {}),
         data: expectNonEmptyString(record.data, `${itemName}.data`),
       };
     }

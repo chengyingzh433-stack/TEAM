@@ -1,3 +1,4 @@
+import type { PiUpdateAction, PiUpdateStatus } from "./pi-update";
 import { threadsIpc } from "./ipc/threads";
 import type {
   DoubaoAppSnapshot,
@@ -102,6 +103,7 @@ export const desktopIpc = {
   workspacePicked: "pi-gui:workspace-picked",
   clipboardImagePasted: "pi-gui:clipboard-image-pasted",
   addWorkspacePath: "pi-gui:add-workspace-path",
+  createLocalProject: "pi-gui:create-local-project",
   pickWorkspace: "pi-gui:pick-workspace",
   selectWorkspace: "pi-gui:select-workspace",
   renameWorkspace: "pi-gui:rename-workspace",
@@ -184,6 +186,7 @@ export const desktopIpc = {
   setThemePresetId: "pi-gui:set-theme-preset-id",
   themeChanged: "pi-gui:theme-changed",
   windowFocused: "pi-gui:window-focused",
+  piUpdate: "app:pi-update",
   ping: "app:ping",
   openExternal: "app:open-external",
   relaunchApplication: "pi-gui:relaunch-application",
@@ -652,6 +655,7 @@ export function isCloseFocusedSurfaceShortcut(input: {
 }
 
 export interface PiDesktopApi {
+  piUpdate(action: PiUpdateAction): Promise<PiUpdateStatus>;
   platform: NodeJS.Platform;
   /** Host can open a Doubao App session: macOS, or a test that injects a helper. */
   doubaoAppAvailable: boolean;
@@ -684,6 +688,7 @@ export interface PiDesktopApi {
   onClipboardImagePasted(listener: (result: ClipboardImageRead) => void): () => void;
   getPathForFile(file: File): string;
   addWorkspacePath(path: string): Promise<DesktopAppState>;
+  createLocalProject(name: string): Promise<DesktopAppState>;
   pickWorkspace(): Promise<DesktopAppState>;
   selectWorkspace(workspaceId: string): Promise<DesktopAppState>;
   renameWorkspace(workspaceId: string, displayName: string): Promise<DesktopAppState>;

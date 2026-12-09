@@ -10,6 +10,26 @@ import {
 } from "../../electron/research-group/materials";
 import { writeResearchStudyFixture } from "../helpers/research-study-fixture";
 
+test("nonzero OLS residuals use the fitted row count for RMSE and residual degrees of freedom for standard error", () => {
+  const csv = "x,y\n-1,1\n0,-2\n1,1\nNA,99\n";
+  const spec = { datasetId: "d", method: "ols" as const, columns: ["x"], outcome: "y" };
+  // Both fitted coefficients are zero. SSE = 1 + 4 + 1, n = 3, n - p = 1.
+  expect(calculateResearchData(csv, ",", spec)).toMatchObject({
+    totalRows: 4,
+    excludedRows: 1,
+    regression: {
+      coefficients: { intercept: 0, x: 0 },
+      sampleSize: 3,
+      residualDf: 1,
+      residualRmse: Math.sqrt(2),
+      residualStandardError: Math.sqrt(6),
+    },
+  });
+  const historical = calculateResearchData(csv, ",", spec, "csv-quantitative-1");
+  expect(historical.regression).toMatchObject({ residualRmse: Math.sqrt(6) });
+  expect(historical.regression).not.toHaveProperty("residualStandardError");
+});
+
 test("CSV statistics use the actual rows, sample deviation and explicit complete-case handling", () => {
   const csv = '\uFEFF"x","y"\r\n1,3\r\n2,5\r\n3,7\r\n4,9\r\nNA,11\r\n';
   const result = calculateResearchData(csv, ",", {

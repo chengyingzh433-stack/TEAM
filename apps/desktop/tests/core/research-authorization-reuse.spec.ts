@@ -161,7 +161,6 @@ test("a real UI answer can be explicitly reused with its provenance and persists
       await harness.electronApp.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0]!.setSize(1480, 1000),
       );
-      await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
       await page
         .locator(`.research-project[data-project-id="${projectId}"] .research-project__name`)
         .click();

@@ -1,3 +1,4 @@
+import { teachingPaths } from "../../contracts/teaching-inquiry";
 import { createHash } from "node:crypto";
 import type { ResearchArtifact, ResearchRole } from "../../contracts/research-group";
 import {
@@ -87,7 +88,7 @@ function applicable(
   const required =
     p.workflowVersion === "fusion-v2" &&
     p.scope === "paper" &&
-    (p.path ?? "quantitative") === "quantitative" &&
+    teachingPaths(p).includes("quantitative") &&
     (p.goal ?? "paper") === "paper" &&
     p.entry !== "task" &&
     p.entry !== "manuscript" &&

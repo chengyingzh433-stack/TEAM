@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { researchHash } from "./materials";
 import {
   decodeResearchTaskGraph,
   type ResearchTask,
@@ -794,11 +795,13 @@ export function requestResearchDecision(
     actual: false,
     label: request.question,
     sourceRef: `decision-request:${request.id}`,
-    digest: JSON.stringify({
-      question: request.question,
-      context: request.context,
-      options: request.options,
-    }),
+    digest: researchHash(
+      JSON.stringify({
+        question: request.question,
+        context: request.context,
+        options: request.options,
+      }),
+    ),
   });
   g.adoptedInputs = g.adoptedInputs.filter((i) => i.inputId !== request.inputId);
   g.adoptedInputs.push({ inputId: request.inputId, version: request.version });

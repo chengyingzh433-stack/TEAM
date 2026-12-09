@@ -21,10 +21,36 @@ export function ResearchDiscussionPanel({
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [pending, setPending] = useState<ResearchDiscussionInput | null>(null);
+  const [draftContext, setDraftContext] = useState<Pick<
+    ResearchDiscussionInput,
+    "revision" | "expectedMessages"
+  > | null>(null);
   const topics = project.m3?.discussions ?? [];
   const current = topics.filter((t) => t.revision === project.revision);
   const waiting = current.find(discussionWaiting);
-  const selected = current.find((t) => t.topic === topic);
+  const contextFor = (name: string) => ({
+    revision: project.revision,
+    expectedMessages: current.find((t) => t.topic === name.trim())?.messages.length ?? 0,
+  });
+  const currentContext = contextFor(topic);
+  const stale =
+    draftContext !== null &&
+    (draftContext.revision !== currentContext.revision ||
+      draftContext.expectedMessages !== currentContext.expectedMessages);
+  const alreadyRecorded =
+    !!pending && topics.some((t) => t.messages.some((m) => m.id === pending.id));
+  const needsReview = stale && !alreadyRecorded;
+  const clearSentDraft = () => {
+    setText("");
+    setIntent("idea");
+    setDraftContext(null);
+    setPending(null);
+    setError("");
+  };
+  const selectTopic = (name: string) => {
+    setTopic(name);
+    setDraftContext(contextFor(name));
+  };
   if (!project.fusion) return null;
   return (
     <details className="research-group-records">
@@ -60,7 +86,11 @@ export function ResearchDiscussionPanel({
             </div>
           ))}
           {t.revision === project.revision && (
-            <button type="button" disabled={sending || !!pending} onClick={() => setTopic(t.topic)}>
+            <button
+              type="button"
+              disabled={sending || !!pending || needsReview}
+              onClick={() => selectTopic(t.topic)}
+            >
               继续这个议题
             </button>
           )}
@@ -69,12 +99,12 @@ export function ResearchDiscussionPanel({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (sending || busy) return;
+          if (sending || busy || needsReview || alreadyRecorded || project.status !== "running")
+            return;
           const input = pending ?? {
             id: crypto.randomUUID(),
             topic: topic.trim(),
-            revision: project.revision,
-            expectedMessages: selected?.messages.length ?? 0,
+            ...(draftContext ?? currentContext),
             intent,
             text: text.trim(),
           };
@@ -82,10 +112,7 @@ export function ResearchDiscussionPanel({
           setSending(true);
           setError("");
           void onSend(input)
-            .then(() => {
-              setText("");
-              setPending(null);
-            })
+            .then(clearSentDraft)
             .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
             .finally(() => setSending(false));
         }}
@@ -96,8 +123,8 @@ export function ResearchDiscussionPanel({
             required
             maxLength={200}
             value={topic}
-            disabled={sending || !!pending}
-            onChange={(e) => setTopic(e.target.value)}
+            disabled={sending || !!pending || needsReview}
+            onChange={(e) => selectTopic(e.target.value)}
           />
         </label>
         <label>
@@ -105,7 +132,10 @@ export function ResearchDiscussionPanel({
           <select
             value={intent}
             disabled={sending || !!pending}
-            onChange={(e) => setIntent(e.target.value === "instruction" ? "instruction" : "idea")}
+            onChange={(e) => {
+              setDraftContext(draftContext ?? currentContext);
+              setIntent(e.target.value === "instruction" ? "instruction" : "idea");
+            }}
           >
             <option value="idea">探讨想法／自由回答</option>
             <option value="instruction">正式指令</option>
@@ -118,7 +148,10 @@ export function ResearchDiscussionPanel({
             maxLength={10000}
             value={text}
             disabled={sending || !!pending}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setDraftContext(draftContext ?? currentContext);
+              setText(e.target.value);
+            }}
           />
         </label>
         {intent === "instruction" && (
@@ -129,14 +162,46 @@ export function ResearchDiscussionPanel({
         {project.status !== "running" && (
           <p>请先通过课题原有控制恢复当前任务后发送。历史研讨继续保留。</p>
         )}
+        {needsReview && (
+          <div role="status">
+            <p>
+              这条草稿始于输入版本 {draftContext.revision}（当时议题有{" "}
+              {draftContext.expectedMessages} 条消息）。当前是版本 {project.revision}，议题有{" "}
+              {currentContext.expectedMessages} 条消息。请核对后再发送。
+            </p>
+            <button
+              type="button"
+              disabled={sending || busy}
+              onClick={() => {
+                setDraftContext(currentContext);
+                setPending(null);
+                setIntent("idea");
+                setError("");
+              }}
+            >
+              已核对，按当前版本和轮次继续编辑
+            </button>
+          </div>
+        )}
         <button
           disabled={
-            busy || sending || project.status !== "running" || !topic.trim() || !text.trim()
+            busy ||
+            sending ||
+            needsReview ||
+            alreadyRecorded ||
+            project.status !== "running" ||
+            !topic.trim() ||
+            !text.trim()
           }
         >
           {pending ? "重试发送同一条消息" : "交给导师"}
         </button>
-        {pending && !sending && (
+        {alreadyRecorded && !sending && (
+          <button type="button" onClick={clearSentDraft}>
+            消息已登记，结束本条编辑
+          </button>
+        )}
+        {pending && !alreadyRecorded && !sending && !needsReview && (
           <button
             type="button"
             onClick={() => {

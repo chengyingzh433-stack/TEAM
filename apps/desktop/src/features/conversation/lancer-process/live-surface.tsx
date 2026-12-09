@@ -35,7 +35,6 @@ export function LancerLiveSurface({
   onSelectNode,
   onSelectThread,
   onNewThread,
-  onSelectAssistant,
   onOpenTools,
   onTogglePanel,
   threadSearch,
@@ -59,8 +58,7 @@ export function LancerLiveSurface({
   readonly highlightedId: string | null;
   readonly onSelectNode: (node: TrajectoryNode) => void;
   readonly onSelectThread: (target: { workspaceId: string; sessionId: string }) => void;
-  readonly onNewThread: (zone?: string) => void;
-  readonly onSelectAssistant: (id: string) => void;
+  readonly onNewThread: (zone?: string, projectId?: string) => void;
   readonly onOpenTools: () => void;
   readonly onTogglePanel: () => void;
   readonly threadSearch: ReturnType<typeof useThreadSearch>;
@@ -110,7 +108,6 @@ export function LancerLiveSurface({
       const next = await api.reorderPinnedSessions(order);
       if (next.lastError) throw new Error(next.lastError);
     },
-    onSelectAssistant,
     onRenameSession: async (id, title) => {
       const entry = input.threads.find((t) => `${t.workspaceId}:${t.session.id}` === id);
       if (!entry || !window.piApp) throw new Error("会话已不存在。");
@@ -149,11 +146,6 @@ export function LancerLiveSurface({
         return;
       }
       if (state.lastError) throw new Error(state.lastError);
-      if (action.kind === "create-conversation")
-        onSelectThread({
-          workspaceId: state.selectedWorkspaceId,
-          sessionId: state.selectedSessionId,
-        });
     },
     onToggle: (id) => {
       setOpenBySession((current) => {

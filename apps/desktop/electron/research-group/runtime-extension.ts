@@ -1,4 +1,9 @@
 import { FUSION_STAGE_IDS } from "../../contracts/research-method";
+import { educationManuscriptReviewGuide } from "../../contracts/education-manuscript-review";
+import { reviewEducationManuscriptFile } from "./manuscript-file-review";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { resolveExistingWorkspacePath } from "../platform/files/workspace-paths";
 import {
   RESEARCH_PATH_OPERATIONS,
   RESEARCH_SPECIALIST_OPERATIONS,
@@ -36,7 +41,16 @@ export function researchGroupToolResult(
     !Array.isArray(response) &&
     "ok" in response &&
     response.ok === false;
-  if (operation === "method-read-image" || (operation === "source-read-page" && !unavailablePage)) {
+  const attachmentImage =
+    operation === "attachment-read" &&
+    response &&
+    typeof response === "object" &&
+    "media" in response;
+  if (
+    attachmentImage ||
+    operation === "method-read-image" ||
+    (operation === "source-read-page" && !unavailablePage)
+  ) {
     if (!response || typeof response !== "object" || Array.isArray(response))
       throw new Error("方法图片工具没有返回实际图像。");
     const envelope = response as Record<string, unknown>;
@@ -77,6 +91,47 @@ export function researchGroupToolResult(
     ],
     details: result,
   };
+}
+
+function looksLikeEducationManuscript(text: string): boolean {
+  return (
+    /论文|研究(?:设计|方案|报告|方法|目的|对象|问题)|(?:教学|教育|课堂|案例)研究|(?:^|\n)\s*#{0,6}\s*\*{0,2}(?:摘要|abstract)(?:[\s:*：]|$)|manuscript|research (?:design|proposal|report|methods?)|\bthesis\b/i.test(
+      text,
+    ) &&
+    /教学|学生|教师|课程|课堂|缺勤|成绩|教育|科学解释|学习者|学习表现|高中生|初中生|小学生|\b(?:education(?:al)?|students?|teaching|teachers?|classrooms?|learners?|schools?)\b/i.test(
+      text,
+    )
+  );
+}
+
+function manuscriptWriteSample(input: Record<string, unknown>): string {
+  if (typeof input.content === "string") return input.content.slice(0, 1800);
+  if (!Array.isArray(input.edits)) return "";
+  return (input.edits as unknown[])
+    .slice(0, 6)
+    .map((edit) =>
+      edit && typeof edit === "object" && "newText" in edit && typeof edit.newText === "string"
+        ? edit.newText.slice(0, 600)
+        : "",
+    )
+    .join("\n");
+}
+
+/** A short edit may contain no subject or genre. Read just the start of the saved Markdown. */
+async function editedManuscriptHeader(cwd: string, file: string): Promise<string> {
+  const target = await resolveExistingWorkspacePath(cwd, file);
+  const handle = await open(
+    target,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    if (!(await handle.stat()).isFile()) return "";
+    const buffer = Buffer.alloc(6144);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    return buffer.toString("utf8", 0, bytesRead);
+  } finally {
+    await handle.close();
+  }
 }
 
 export function createResearchGroupExtension(
@@ -165,7 +220,17 @@ export function createResearchGroupExtension(
       try {
         const scope = (await invoke(ctx, "scope", { operation: "scope" })) as
           { scope?: string } | undefined;
-        if (scope?.scope === "none") return;
+        if (scope?.scope === "none") {
+          // Ordinary parent and child conversations keep their tools, history and selected mode.
+          event.systemPromptOptions.sections = {
+            ...event.systemPromptOptions.sections,
+            education_research_writing:
+              "仅在用户这次或当前上下文正在做教育教学研究、开题、写稿或审稿时，采用以下判断。日常答疑、学科解题与其他任务继续按用户请求处理。\n" +
+              educationManuscriptReviewGuide() +
+              "\n交付教育研究稿时，用 review_education_manuscript 检视实际保存的 Markdown 和 Word 版本，按发现回到原题、资料或计算。多人协作由整合者读回最终文件。报告具体发现和仍待人工检查的部分，模型文字检查不能代替学生试答、课堂观察或人作出的许可。",
+          };
+          return;
+        }
         if (!["research-group", "research-specialist"].includes(scope?.scope ?? ""))
           throw new Error("无法核实研究会话范围，停止原生请求。");
       } catch (error) {
@@ -203,6 +268,69 @@ export function createResearchGroupExtension(
           "本轮课题组只使用 research_group 接入的方法库与有版本的成果；原文检索、材料和数据分析使用本工具的对应操作；其他文件操作和派生团队请列为导师待决事项。",
       };
     });
+    // A regular Pi write is already complete here. Return findings to the writer while revision
+    // is still possible. Shell-generated Word files can be checked explicitly by the same tool.
+    pi.on("tool_result", async (event, ctx) => {
+      if (event.isError || (event.toolName !== "write" && event.toolName !== "edit")) return;
+      const file = event.input.path;
+      if (typeof file !== "string" || !/\.(?:md|markdown)$/i.test(file)) return;
+      const subject = `${file.split(/[\\/]/).at(-1) ?? ""}\n${manuscriptWriteSample(event.input)}`;
+      const recognized = looksLikeEducationManuscript(subject);
+      if (!recognized && event.toolName === "write") return;
+      try {
+        const scope = (await invoke(ctx, "scope", { operation: "scope" })) as
+          { scope?: string } | undefined;
+        if (scope?.scope !== "none") return;
+        if (
+          !recognized &&
+          !looksLikeEducationManuscript(
+            subject + "\n" + (await editedManuscriptHeader(ctx.cwd, file)),
+          )
+        )
+          return;
+        const review = await reviewEducationManuscriptFile(ctx.cwd, file);
+        if (!review.findings.length) return;
+        return {
+          content: [
+            ...event.content,
+            {
+              type: "text",
+              text: "教育研究稿已保存。下列位置需要复核：" + JSON.stringify(review.findings),
+            },
+          ],
+          structuredContent: event.structuredContent,
+        };
+      } catch {
+        // An audit failure must never turn a successful user edit into a failed file operation.
+        return;
+      }
+    });
+    const manuscriptTool: ToolDefinition<any, unknown> = {
+      name: "review_education_manuscript",
+      label: "核对教育研究稿",
+      description:
+        "只读核对当前工作区已保存的教育研究 Markdown 或 Word 文稿，返回内容指纹、可定位问题与修法。用于普通对话，可分别核对源稿和实际交付版。",
+      parameters: {
+        type: "object",
+        properties: {
+          file: { type: "string", description: "当前工作区内 .md、.markdown 或 .docx 文件的路径" },
+        },
+        required: ["file"],
+        additionalProperties: false,
+      },
+      async execute(_callId, input, _signal, _onUpdate, ctx) {
+        const scope = (await invoke(ctx, "scope", { operation: "scope" })) as
+          { scope?: string } | undefined;
+        if (scope?.scope !== "none")
+          throw new Error("固定课题组成员请在当前稿件上使用课题组的审阅与导出检查。");
+        const file: unknown = (input as { file?: unknown } | undefined)?.file;
+        if (typeof file !== "string" || !file.trim())
+          throw new Error("请指定当前工作区已保存的教育研究稿。");
+        const review = await reviewEducationManuscriptFile(ctx.cwd, file);
+        return { content: [{ type: "text", text: JSON.stringify(review) }], details: review };
+      },
+    };
+    pi.registerTool(manuscriptTool);
     const tool: ToolDefinition<any, unknown> = {
       name: "research_group",
       label: "课题组协作",
@@ -215,6 +343,8 @@ export function createResearchGroupExtension(
             type: "string",
             enum: [
               "knowledge",
+              "method-library-search",
+              "method-library-use",
               "method-package",
               "method-read-image",
               "method-image-reading",
@@ -227,6 +357,7 @@ export function createResearchGroupExtension(
               "read",
               "message",
               "inputs",
+              "attachment-read",
               "source-search",
               "source-fetch",
               "source-read",
@@ -371,6 +502,10 @@ export function createResearchGroupExtension(
           strategyId: { type: "string" },
           strategyVersion: { type: "integer" },
           queryIndex: { type: "integer", minimum: 0 },
+          attachmentId: {
+            type: "string",
+            description: "用户发送的附件标识；仅在任务需要时用 attachment-read 按需读取。",
+          },
           materialId: { type: "string" },
           recordId: { type: "string" },
           requiredDepth: {
@@ -463,6 +598,10 @@ export function createResearchGroupExtension(
             type: "object",
             properties: {
               id: { type: "string" },
+              supersedesId: {
+                type: "string",
+                description: "同稿更正登记时填写被替换的旧主张 ID，保留历史并重新复核。",
+              },
               artifactId: { type: "string" },
               start: { type: "integer" },
               end: { type: "integer" },
@@ -475,7 +614,11 @@ export function createResearchGroupExtension(
                 items: {
                   type: "object",
                   properties: {
-                    kind: { type: "string", enum: ["source", "result"] },
+                    kind: { type: "string", enum: ["source", "result", "path-record"] },
+                    recordId: {
+                      type: "string",
+                      description: "本稿 questionResults 关联的非数值子问题分析记录。",
+                    },
                     sourceId: { type: "string" },
                     locatorId: { type: "string" },
                     start: { type: "integer" },
@@ -697,6 +840,8 @@ export function createResearchGroupExtension(
           if (
             ![
               "knowledge",
+              "method-library-search",
+              "method-library-use",
               "method-package",
               "method-read-image",
               "method-image-reading",
@@ -709,6 +854,7 @@ export function createResearchGroupExtension(
               "read",
               "message",
               "inputs",
+              "attachment-read",
               "source-search",
               "source-fetch",
               "source-read",

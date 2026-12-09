@@ -1,3 +1,4 @@
+import { setResearchMemberBudget } from "../helpers/research-member-budget";
 import { expect, test } from "@playwright/test";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -149,7 +150,7 @@ test("real Crossref execution and UI-imported original citations retain versione
     await harness.electronApp.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setSize(1480, 1000),
     );
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
+    await page.getByRole("button", { name: "新建研究课题", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "配置课题组阶段与模型", exact: true });
     await editor.getByLabel("研究流程版本", { exact: true }).selectOption("fusion-v2");
     await editor.getByLabel("课程知识库目录", { exact: true }).fill(knowledgeDir);
@@ -157,7 +158,7 @@ test("real Crossref execution and UI-imported original citations retain versione
     await editor.getByLabel("研究入口", { exact: true }).selectOption("discovery");
     await editor.getByLabel("本轮研究目标", { exact: true }).selectOption("direction");
     await editor.getByLabel("研究路径", { exact: true }).selectOption("quantitative");
-    await editor.getByLabel("成员 Token 上限", { exact: true }).fill("8000000");
+    await setResearchMemberBudget(editor, "8000000");
     for (let index = 0; index < FUSION_STAGE_IDS.length; index++)
       for (const role of RESEARCH_ROLES) {
         const critical = ["scan", "question", "synthesis", "design", "analysis", "audit"].includes(

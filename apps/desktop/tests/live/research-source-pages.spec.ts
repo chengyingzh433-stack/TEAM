@@ -1,3 +1,4 @@
+import { setResearchMemberBudget } from "../helpers/research-member-budget";
 import { expect, test } from "@playwright/test";
 import { chmod, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -205,7 +206,7 @@ test("ordinary UI adopts a real open paper PDF and A/B independently receive spe
     await harness.electronApp.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setSize(1480, 1000),
     );
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
+    await page.getByRole("button", { name: "新建研究课题", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "配置课题组阶段与模型", exact: true });
     await editor.getByLabel("研究流程版本", { exact: true }).selectOption("fusion-v2");
     await editor.getByLabel("课程知识库目录", { exact: true }).fill(knowledgeDir);
@@ -215,7 +216,7 @@ test("ordinary UI adopts a real open paper PDF and A/B independently receive spe
     await editor.getByLabel("单项任务类型", { exact: true }).selectOption("reading");
     await editor.getByLabel("单项任务范围", { exact: true }).fill(SCOPE);
     await editor.getByLabel("研究路径", { exact: true }).selectOption("quantitative");
-    await editor.getByLabel("成员 Token 上限", { exact: true }).fill("8000000");
+    await setResearchMemberBudget(editor, "8000000");
     for (let index = 0; index < FUSION_STAGE_IDS.length; index++)
       for (const role of RESEARCH_ROLES) {
         const modelId = role === "mentor" || role === "reviewer" ? "gpt-6-astra" : "gpt-6.1-sol";

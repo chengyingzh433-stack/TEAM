@@ -110,6 +110,8 @@ contextBridge.exposeInMainWorld("piApp", {
   doubaoAppAvailable:
     process.platform === "darwin" || Boolean(process.env.PI_APP_DOUBAO_HELPER_PATH),
   versions: process.versions,
+  piUpdate: (action) =>
+    ipcRenderer.invoke(desktopIpc.piUpdate, action) as ReturnType<PiDesktopApi["piUpdate"]>,
   ping: () => ipcRenderer.invoke(desktopIpc.ping) as Promise<string>,
   getState: () => ipcRenderer.invoke(desktopIpc.stateRequest) as Promise<DesktopAppState>,
   getTaskWorkbenchTemplate: (target: SessionRef) =>
@@ -198,6 +200,8 @@ contextBridge.exposeInMainWorld("piApp", {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   addWorkspacePath: (workspacePath: string) =>
     ipcRenderer.invoke(desktopIpc.addWorkspacePath, workspacePath) as Promise<DesktopAppState>,
+  createLocalProject: (name) =>
+    ipcRenderer.invoke(desktopIpc.createLocalProject, name) as Promise<DesktopAppState>,
   pickWorkspace: () => ipcRenderer.invoke(desktopIpc.pickWorkspace) as Promise<DesktopAppState>,
   selectWorkspace: (workspaceId: string) =>
     ipcRenderer.invoke(desktopIpc.selectWorkspace, workspaceId) as Promise<DesktopAppState>,

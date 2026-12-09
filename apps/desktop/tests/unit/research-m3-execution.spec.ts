@@ -45,6 +45,17 @@ test("model precedence is task, stage, project, application, then the inherited 
     model: { modelId: "task" },
     source: "task-override",
   });
+  p.roleSettings = {
+    lead: { model: { provider: "fixture", modelId: "live", thinkingLevel: "low" } },
+  };
+  expect(selectResearchTaskModel(state, p, "lead", taskId, "question")).toEqual({
+    model: p.roleSettings.lead!.model,
+    source: "role-override",
+  });
+  delete p.roleSettings.lead;
+  expect(selectResearchTaskModel(state, p, "lead", taskId, "question").source).toBe(
+    "task-override",
+  );
 });
 test("persisted model and recovery dictionaries reject arrays, null and primitive shapes", async () => {
   const { p } = await m3Project("review", "question");

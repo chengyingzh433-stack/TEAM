@@ -51,7 +51,7 @@ test("boots an existing workspace and starts a new thread through the real UI", 
     ).toHaveText(basename(workspacePath));
     await window
       .getByRole("complementary")
-      .getByRole("button", { name: "New thread", exact: true })
+      .getByRole("button", { name: "新建对话", exact: true })
       .click();
 
     const prompt = window.getByLabel("New thread prompt");

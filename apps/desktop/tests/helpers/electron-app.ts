@@ -2185,7 +2185,7 @@ export async function openNewThread(window: Page): Promise<void> {
   }
   const button = window
     .locator(".sidebar, .side")
-    .getByRole("button", { name: "New thread", exact: true });
+    .getByRole("button", { name: "新建对话", exact: true });
   await expect(button).toBeVisible({ timeout: 15_000 });
   await expect(button).toBeEnabled({ timeout: 15_000 });
   await button.click();

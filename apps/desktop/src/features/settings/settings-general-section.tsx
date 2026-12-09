@@ -1,3 +1,4 @@
+import { PiUpdatesSection } from "./pi-updates-section";
 import { useEffect, useState } from "react";
 import type { RuntimeSnapshot } from "@lancer/session-driver/runtime-types";
 import type {
@@ -67,6 +68,7 @@ export function SettingsGeneralSection({
         </SettingsRow>
       </SettingsGroup>
 
+      <PiUpdatesSection />
       <SettingsGroup title={t("generalSettings.agent")}>
         <SettingsRow
           title={t("generalSettings.toolPermissions")}

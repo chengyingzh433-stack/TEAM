@@ -1,3 +1,4 @@
+import { setResearchMemberBudget } from "../helpers/research-member-budget";
 import { test, expect } from "@playwright/test";
 import { writeFile, readFile } from "node:fs/promises";
 import { basename } from "node:path";
@@ -7,7 +8,7 @@ import {
   RESEARCH_ROLE_LABELS,
   type ResearchProject,
 } from "../../contracts/research-group";
-import { getDesktopState, openNewThread } from "../helpers/electron-app";
+import { getDesktopState } from "../helpers/electron-app";
 import { captureResearchNativeBoundary } from "../helpers/research-live-evidence";
 import {
   LANGUAGE_BASE,
@@ -35,8 +36,7 @@ for (const mode of ["first-draft", "language", "language-inherit"] as const) {
         await harness.electronApp.evaluate(({ BrowserWindow }) =>
           BrowserWindow.getAllWindows()[0]!.setSize(1480, 1000),
         );
-        await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
-        await openNewThread(page);
+        await page.getByRole("button", { name: "新建研究课题", exact: true }).click();
         const editor = page.getByRole("dialog", { name: "配置课题组阶段与模型", exact: true });
         await editor.getByLabel("课程知识库目录", { exact: true }).fill(fixture.kb);
         await editor.getByLabel("研究材料目录", { exact: true }).fill("");
@@ -54,7 +54,7 @@ for (const mode of ["first-draft", "language", "language-inherit"] as const) {
             .fill("仅讨论正文；保留数值、限制和AI说明。以实际选段授权为界。");
         }
         await editor.getByLabel("研究路径", { exact: true }).selectOption("quantitative");
-        await editor.getByLabel("成员 Token 上限", { exact: true }).fill("500000");
+        await setResearchMemberBudget(editor, "500000");
         for (let index = 0; mode !== "language-inherit" && index < FUSION_STAGE_IDS.length; index++)
           for (const role of RESEARCH_ROLES) {
             await editor

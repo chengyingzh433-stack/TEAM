@@ -151,7 +151,6 @@ test("material replacement and withdrawal apply reviewed impact, preserve origin
     harness = await launch();
     page = await harness.firstWindow();
     const openProject = async () => {
-      await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
       await page
         .locator(`.research-project[data-project-id="${project.id}"] .research-project__name`)
         .click();

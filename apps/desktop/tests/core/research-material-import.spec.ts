@@ -137,7 +137,6 @@ test("Electron imports mixed candidate files, previews and adopts declared evide
     await harness.electronApp.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setSize(1480, 1000),
     );
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
     await page
       .locator(`.research-project[data-project-id="${project.id}"] .research-project__name`)
       .click();

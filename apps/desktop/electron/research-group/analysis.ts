@@ -1,13 +1,40 @@
 import type { ResearchAnalysisSpec } from "../../contracts/research-evidence";
 
-export const RESEARCH_ANALYSIS_ENGINE = "csv-quantitative-1";
+export const LEGACY_RESEARCH_ANALYSIS_ENGINE = "csv-quantitative-1";
+export const RESEARCH_ANALYSIS_ENGINE = "csv-quantitative-2";
+type ResearchAnalysisEngine =
+  typeof LEGACY_RESEARCH_ANALYSIS_ENGINE | typeof RESEARCH_ANALYSIS_ENGINE;
+
+export function isResearchAnalysisEngine(engine: unknown): engine is ResearchAnalysisEngine {
+  return engine === RESEARCH_ANALYSIS_ENGINE || engine === LEGACY_RESEARCH_ANALYSIS_ENGINE;
+}
+
+export function regressionErrorDefinitions(engine: string): Record<string, string> {
+  if (engine === LEGACY_RESEARCH_ANALYSIS_ENGINE)
+    return {
+      "regression.residualRmse":
+        "旧版字段实际为残差标准误 √(SSE / residualDf)，分母扣除了含截距的拟合系数个数。",
+    };
+  if (engine === RESEARCH_ANALYSIS_ENGINE)
+    return {
+      "regression.residualRmse":
+        "训练样本均方根误差 √(SSE / sampleSize)，分母是实际拟合的完整案例数。",
+      "regression.residualStandardError":
+        "残差标准误 √(SSE / residualDf)，分母是完整案例数减去含截距的拟合系数个数。",
+    };
+  return {};
+}
 
 /** Self-contained so the exact executed algorithm can be exported as a replay script. */
 export function calculateResearchData(
   csv: string,
   delimiter: string,
   spec: ResearchAnalysisSpec,
+  engine: ResearchAnalysisEngine = "csv-quantitative-2",
 ): Record<string, unknown> {
+  // These literals must also work inside a standalone archived replay.mjs.
+  if (engine !== "csv-quantitative-1" && engine !== "csv-quantitative-2")
+    throw new Error("无法执行此分析算法版本。");
   if (![",", ";", "\t"].includes(delimiter)) throw new Error("不支持此分隔符。");
   csv = csv.replace(/^\uFEFF/, "");
   const rows: string[][] = [];
@@ -191,15 +218,23 @@ export function calculateResearchData(
     ),
     sse = y.reduce((s, v, i) => s + (v - predicted[i]!) ** 2, 0),
     my = mean(y),
-    sst = y.reduce((s, v) => s + (v - my) ** 2, 0);
+    sst = y.reduce((s, v) => s + (v - my) ** 2, 0),
+    residualDf = complete.length - beta.length,
+    residualStandardError = Math.sqrt(sse / residualDf);
   result.regression = {
     outcome: spec.outcome,
     coefficients: { intercept, ...Object.fromEntries(spec.columns.map((n, j) => [n, slopes[j]])) },
     rSquared: sst ? 1 - sse / sst : null,
-    residualDf: complete.length - beta.length,
-    residualRmse: Math.sqrt(sse / (complete.length - beta.length)),
+    residualDf,
+    ...(engine === "csv-quantitative-1"
+      ? { residualRmse: residualStandardError }
+      : { residualRmse: Math.sqrt(sse / complete.length), residualStandardError }),
     sampleSize: complete.length,
   };
+  if (engine === "csv-quantitative-2")
+    (result.notes as string[]).push(
+      "residualRmse 为训练样本均方根误差，分母是完整案例数。residualStandardError 为残差标准误，分母是残差自由度。",
+    );
   if (JSON.stringify(result).includes("null") && !sst)
     (result.notes as string[]).push("因变量没有变异，R² 未定义。");
   return result;

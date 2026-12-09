@@ -202,7 +202,6 @@ test("two and seven stage legacy projects create separate paused fusion tasks th
     await harness.electronApp.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setSize(1480, 1000),
     );
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
     const migrated: ResearchProject[] = [];
     const recoveryFiles: { file: string; bytes: string }[] = [];
     for (const [index, source] of projects.entries()) {
@@ -311,7 +310,6 @@ test("two and seven stage legacy projects create separate paused fusion tasks th
     await harness.close();
     harness = await launch();
     page = await harness.firstWindow();
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
     const restored = await getDesktopState(page);
     expect(restored.researchGroups!.projects).toHaveLength(4);
     for (const project of [...projects, ...migrated])

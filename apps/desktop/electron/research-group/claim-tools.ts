@@ -33,6 +33,7 @@ import {
 import { activeFusionAttempt } from "./fusion-task-runtime";
 import { readPinnedResearchFile, researchHash } from "./materials";
 import { isCurrentResearchAnalysis } from "./paper-pipeline";
+import { currentResearchPathRecord } from "./research-paths";
 
 export type ClaimProject = ResearchProject &
   AnalysisReuseProject & {
@@ -154,6 +155,68 @@ function readRun(p: ClaimProject, role: ResearchRole, runId: string, at: string)
   );
 }
 
+function manuscriptPathRecords(
+  p: ClaimProject,
+  artifact: ResearchArtifact | undefined,
+  sources: ResearchClaimSourceSnapshot[],
+): NonNullable<ResearchClaimContext["pathRecords"]> {
+  if (!artifact || !p.teachingWorkflow) return [];
+  return (artifact.questionResults ?? []).flatMap((binding) => {
+    if (!p.m3?.pathRecords?.some((r) => r.id === binding.recordId)) return [];
+    let record;
+    try {
+      record = currentResearchPathRecord(p, binding.recordId);
+    } catch {
+      return [];
+    }
+    if (
+      record.questionId !== binding.questionId ||
+      !record.sources.length ||
+      record.sources.some((pin, i) => {
+        const source = sources.find(
+          (s) => s.id === pin.id && s.sha256 === pin.sha256 && s.bodySha256 === pin.bodySha256,
+        );
+        const range = record.input.evidence[i];
+        return (
+          !source ||
+          !range ||
+          source.body.slice(range.start, range.end) !== record.excerpts[i]?.text
+        );
+      })
+    )
+      return [];
+    const passages = (binding.passages ?? []).flatMap((text) => {
+      const start = artifact.content.indexOf(text);
+      return start >= 0 && artifact.content.indexOf(text, start + 1) === -1
+        ? [{ start, end: start + text.length }]
+        : [];
+    });
+    const readers = [
+      { attemptId: record.attemptId, role: record.role, at: record.at },
+      ...(p.m3.pathReads ?? []).filter((r) => r.recordId === record.id),
+    ];
+    const reads = readers.flatMap((r) => {
+      const attempt = p.fusion?.attempts.find((a) => a.id === r.attemptId);
+      const task = p.fusion?.tasks.find((t) => t.id === attempt?.taskId);
+      const sessionId = p.members.find((m) => m.role === r.role)?.ref.sessionId;
+      return attempt?.nativeRunId && task?.role === r.role && sessionId
+        ? [{ sessionId, runId: attempt.nativeRunId, at: r.at }]
+        : [];
+    });
+    return [
+      {
+        id: record.id,
+        artifactId: artifact.id,
+        questionId: binding.questionId,
+        sha256: researchHash(JSON.stringify(record)),
+        sourcePins: record.sources.map(({ id, sha256 }) => ({ id, sha256 })),
+        passages,
+        reads,
+      },
+    ];
+  });
+}
+
 /** Internal reads verify location/hash only; they do not create model reading receipts. */
 async function contextFor(p: ClaimProject, artifactId: string) {
   const artifact = currentArtifact(p, artifactId);
@@ -203,9 +266,13 @@ async function contextFor(p: ClaimProject, artifactId: string) {
   if ((current?.content ?? null) !== (artifactPin?.body ?? null))
     throw new Error("核验读取期间目标稿件或生产者版本已变化，请重试当前稿件。");
   const registry = p.analysisRegistry ?? createResearchAnalysisRegistry();
+  const verifiedSources = snapshots.filter(
+    (source): source is ResearchClaimSourceSnapshot => !!source,
+  );
   const context: ResearchClaimContext = {
     artifacts: artifactPin ? [artifactPin] : [],
-    sources: snapshots.filter((source): source is ResearchClaimSourceSnapshot => !!source),
+    sources: verifiedSources,
+    pathRecords: manuscriptPathRecords(p, current, verifiedSources),
     structuredActualReads: structuredClone(p.sourceReads ?? []),
     registry: {
       ...registry,
@@ -282,6 +349,12 @@ function status(
   return {
     ...report,
     checks: report.checks.map((check) => ({ ...check, claim: claimView(check.claim) })),
+    corrections: claims.claims
+      .filter((c) => c.artifactId === artifactId && c.supersedesId)
+      .map((c) => ({
+        replacementId: c.id,
+        previous: claimView(claims.claims.find((old) => old.id === c.supersedesId)!),
+      })),
   };
 }
 
@@ -334,6 +407,11 @@ export async function applyResearchClaimTool(
     return {
       result: {
         artifact: context.artifacts[0],
+        pathRecords: context.pathRecords?.map(({ id, questionId, passages }) => ({
+          recordId: id,
+          questionId,
+          passages,
+        })),
         sources: context.sources.map(({ body: _body, ...source }) => source),
         actualReads: context.structuredActualReads.filter(
           (read) => read.sessionId === owner.sessionId && occurred(read.at, at),
@@ -351,6 +429,18 @@ export async function applyResearchClaimTool(
       },
     };
   if (request) {
+    if (request.supersedesId && role !== "lead")
+      throw new Error("更正稿件主张由主研提交，B 另作本版独立审阅。");
+    for (const evidence of request.evidence)
+      if (
+        evidence.kind === "path-record" &&
+        !context.pathRecords
+          ?.find((r) => r.id === evidence.recordId)
+          ?.reads.some(
+            (r) => r.sessionId === owner.sessionId && r.runId === owner.runId && occurred(r.at, at),
+          )
+      )
+        throw new Error("先在本次运行中用 path-read 读取本稿关联的子问题分析记录，再登记主张。");
     for (const evidence of request.evidence)
       if (evidence.kind === "result" && !readRun(p, role, evidence.runId, at))
         throw new Error("计算依赖必须是本成员实际运行或读取过的当前结果。");
@@ -400,7 +490,8 @@ export async function applyResearchClaimTool(
           (["source-stale", "source-location-stale", "reading-depth-insufficient"].includes(
             issue.code,
           ) ||
-            (issue.code === "review-read-missing" && issue.reviewId === recorded.id)),
+            (["review-read-missing", "review-path-read-missing"].includes(issue.code) &&
+              issue.reviewId === recorded.id)),
       )
     )
       throw new Error("审阅者尚未实际读取所引当前原文范围与所需深度；不能自报完成核验。");

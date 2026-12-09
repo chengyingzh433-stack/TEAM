@@ -163,14 +163,23 @@ export function decodeAttachments(value: unknown): ComposerAttachment[] {
     const allowedKeys =
       item.kind === "file"
         ? ["id", "kind", "name", "mimeType", "fsPath", "sizeBytes"]
-        : ["id", "kind", "name", "mimeType", "data"];
+        : ["id", "kind", "name", "mimeType", "data", "fsPath"];
     if (Object.keys(item).some((key) => !allowedKeys.includes(key)))
       throw new Error(
         `Invalid saved attachment at index ${index}: unsupported field; original data was retained.`,
       );
     const base = { id: item.id, name: item.name, mimeType: item.mimeType };
-    if ((item.kind === "image" || item.kind === undefined) && typeof item.data === "string")
-      return { ...base, kind: "image", data: item.data };
+    if (
+      (item.kind === "image" || item.kind === undefined) &&
+      typeof item.data === "string" &&
+      (item.fsPath === undefined || typeof item.fsPath === "string")
+    )
+      return {
+        ...base,
+        kind: "image",
+        ...(typeof item.fsPath === "string" ? { fsPath: item.fsPath } : {}),
+        data: item.data,
+      };
     if (
       item.kind === "file" &&
       typeof item.fsPath === "string" &&

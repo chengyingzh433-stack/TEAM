@@ -16,7 +16,7 @@ import {
 } from "../../contracts/research-analysis-reuse";
 import { decodeResearchTaskGraph } from "../../contracts/research-task-graph";
 import { decodeResearchAnalysisRegistry } from "./analysis-registry";
-import { calculateResearchData, RESEARCH_ANALYSIS_ENGINE } from "./analysis";
+import { calculateResearchData, isResearchAnalysisEngine } from "./analysis";
 
 export type AnalysisReuseProject = ResearchProject & ResearchAnalysisReuseRecords;
 export type AnalysisArchiveReader = (file: string) => Promise<Buffer>;
@@ -253,7 +253,7 @@ function dependenciesCurrent(p: AnalysisReuseProject, value: ReturnType<typeof b
   const { pin, run, projection } = value;
   if (
     projection.revision !== p.revision ||
-    run.engine !== RESEARCH_ANALYSIS_ENGINE ||
+    !isResearchAnalysisEngine(run.engine) ||
     run.adapter !== "analysis-registry-1"
   )
     return false;
@@ -510,9 +510,26 @@ export function evaluateAnalysisReuse(
     };
   }
 }
-/** Byte-identical to the existing registered-analysis writer; root can reuse this generator when wiring. */
+/** New archives run the algorithm version pinned in their own immutable registration. */
 export function registeredAnalysisReplayScript(): string {
-  return `import {readFileSync} from 'node:fs';\nimport {createHash} from 'node:crypto';\nconst hash=s=>createHash('sha256').update(s).digest('hex');\nconst run=JSON.parse(readFileSync(new URL('./registered-run.json',import.meta.url),'utf8'));\nconst original=readFileSync(new URL('./input.csv',import.meta.url),'utf8');\nconst csv=readFileSync(new URL('./calculation-input.csv',import.meta.url),'utf8');\nif(hash(original)!==run.datasetSha256||hash(csv)!==run.calculationInputSha256)throw Error('Analysis input changed');\nconst calculate=${calculateResearchData.toString()};\nconst result=calculate(csv,run.replay.dataset.delimiter,run.spec);\nif(hash(JSON.stringify(result))!==run.resultSha256)throw Error('Replay result differs');\nconsole.log(JSON.stringify({verification:'same-engine-replay',result},null,2));\n`;
+  return `import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
+const hash = (text) => createHash("sha256").update(text).digest("hex");
+const run = JSON.parse(read("./registered-run.json"));
+const { runSha256, ...contents } = run;
+if (hash(JSON.stringify(contents)) !== runSha256) throw new Error("Analysis registration changed");
+const original = read("./input.csv");
+const csv = read("./calculation-input.csv");
+if (hash(original) !== run.datasetSha256 || hash(csv) !== run.calculationInputSha256)
+  throw new Error("Analysis input changed");
+
+const calculate = ${calculateResearchData.toString()};
+const result = calculate(csv, run.replay.dataset.delimiter, run.spec, run.engine);
+if (hash(JSON.stringify(result)) !== run.resultSha256) throw new Error("Replay result differs");
+console.log(JSON.stringify({ verification: "same-engine-replay", result }, null, 2));
+`;
 }
 function expectedArchiveHashes(value: ReturnType<typeof basis>): Partial<AnalysisArchiveHashes> {
   return {

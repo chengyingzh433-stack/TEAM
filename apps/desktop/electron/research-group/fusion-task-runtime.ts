@@ -1,3 +1,4 @@
+import { teachingPaths, teachingQuestions } from "../../contracts/teaching-inquiry";
 import { settleResearchUsage } from "../../contracts/research-usage";
 import type { NewResearchDecisionRequest, ResearchDecisionAnswer } from "./task-graph";
 import type {
@@ -111,7 +112,7 @@ export function ensureFusionStageTasks(p: ResearchProject, at: string): void {
       reason: "接续已明确的课题输入及登记材料。",
       authorizedBy: "existing-authorization",
       authorizationRef: `project:${p.id}:revision:${p.revision}`,
-      ...(id === "implementation-material" && prior
+      ...(id === "implementation-material" && prior && !p.teachingWorkflow
         ? {
             additionalTaskIds: graph.tasks
               .filter(
@@ -150,7 +151,9 @@ export function ensureFusionStageTasks(p: ResearchProject, at: string): void {
   );
   const implementation = register(
     "implementation-material",
-    digest(JSON.stringify(dataRefs.map((d) => d.digest))),
+    digest(
+      JSON.stringify(p.teachingWorkflow ? dataRefs.length > 0 : dataRefs.map((d) => d.digest)),
+    ),
     dataRefs.map((d) => d.sourceRef).join("; ") || "waiting-for-actual-material",
     "material",
     dataRefs.length > 0,
@@ -158,10 +161,10 @@ export function ensureFusionStageTasks(p: ResearchProject, at: string): void {
   );
   const stage = researchStages(p).find((s) => s.id === p.currentStage);
   if (!stage) throw new Error("融合任务缺少有效方法阶段。");
-  const stages = researchStages(p),
-    previous = stages[stages.findIndex((s) => s.id === stage.id) - 1];
-  const previousTaskId = previous ? fusionTaskId(p, "mentor", previous.id) : undefined;
   const route = researchExecutionRoute(p, p.entryInventory);
+  const previous = route.stageIds[route.stageIds.findIndex((id) => id === stage.id) - 1];
+  const previousTaskId = previous ? fusionTaskId(p, "mentor", previous) : undefined;
+  const questions = teachingQuestions(p);
   for (const task of graph.tasks)
     task.continuations = task.continuations.filter(
       (c) =>
@@ -177,14 +180,23 @@ export function ensureFusionStageTasks(p: ResearchProject, at: string): void {
     const id = fusionTaskId(p, role);
     if (graph.tasks.some((t) => t.id === id)) continue;
     const analysis =
-      stage.id === "analysis" && role === "lead" && (p.path ?? "quantitative") === "quantitative";
-    const materialRefs = analysis ? [implementation, ...dataRefs] : sourceRefs;
+      stage.id === "analysis" &&
+      role === "lead" &&
+      teachingPaths(p).every((path) => path === "quantitative");
+    const materialRefs = analysis
+      ? [implementation, ...(p.teachingWorkflow ? [] : dataRefs)]
+      : p.teachingWorkflow
+        ? []
+        : sourceRefs;
     graph = addResearchTask(graph, {
       id,
       stage: stage.id,
       role,
       kind: analysis ? "analysis" : stage.id === "design" ? "proposal" : "research",
-      goal: stage.goal,
+      goal: [
+        stage.goal,
+        ...questions.map((q) => q.id + " · " + q.question + " · " + q.method + " → " + q.product),
+      ].join("\n"),
       inputs: [
         objective,
         ...(["search", "reading", "synthesis", "design", "analysis", "writing", "audit"].includes(
@@ -200,9 +212,7 @@ export function ensureFusionStageTasks(p: ResearchProject, at: string): void {
         requirement: "available",
       })),
       dependencies:
-        previousTaskId &&
-        route.stageIds.some((id) => id === previous?.id) &&
-        graph.tasks.some((t) => t.id === previousTaskId)
+        previousTaskId && graph.tasks.some((t) => t.id === previousTaskId)
           ? [{ taskId: previousTaskId, requirement: "accepted" }]
           : [],
       earlyHandoff: "发布首批可定位成果后，其他成员可立即读取。",
@@ -428,12 +438,15 @@ export function publishFusionArtifact(
   ) {
     const verdict =
       artifact.verdict === "accept" ? ("accepted" as const) : ("revision-required" as const);
-    // The decision itself and each explicitly referenced current draft retain separate review records.
+    // Earlier decisions are cited as context. Only this stage may change its own review state.
     for (const artifactId of [artifact.id, ...artifact.refs]) {
-      const graphArtifact = p.fusion.artifacts.find((a) => a.id === artifactId);
+      const row = p.fusion.artifacts.find((a) => a.id === artifactId);
+      const task = row && p.fusion.tasks.find((t) => t.id === row.taskId);
       if (
-        !graphArtifact ||
-        p.fusion.tasks.find((t) => t.id === graphArtifact.taskId)?.currentArtifactId !== artifactId
+        !task ||
+        task.currentArtifactId !== artifactId ||
+        task.stage !== artifact.stage ||
+        !task.id.startsWith(`v${artifact.revision}:`)
       )
         continue;
       p.fusion = reviewResearchTaskArtifact(p.fusion, artifactId, {
@@ -445,6 +458,50 @@ export function publishFusionArtifact(
         reason: artifact.content,
       });
     }
+  }
+}
+
+/** Repair the effective state of current drafts that an older build re-reviewed through a cross-stage citation. */
+export function restoreStageReviewOwnership(p: ResearchProject, at: string): void {
+  if (!p.fusion) return;
+  const byId = new Map(p.artifacts.map((a) => [a.id, a]));
+  for (const row of p.fusion.artifacts) {
+    const target = byId.get(row.id),
+      last = row.reviews.at(-1);
+    if (
+      !target ||
+      target.revision !== p.revision ||
+      !last ||
+      last.actor !== "model" ||
+      row.reviewState !== last.verdict ||
+      !p.fusion.tasks.some(
+        (t) => t.currentArtifactId === row.id && t.inputVersion === row.taskVersion,
+      )
+    )
+      continue;
+    const reviewSource = (id: string) => {
+      const parts = id.split(":");
+      return parts.length === 3 && parts[0] === "review" && parts[2] === row.id
+        ? byId.get(parts[1]!)
+        : undefined;
+    };
+    const applied = reviewSource(last.id);
+    if (!applied || applied.stage === target.stage || !applied.refs.includes(row.id)) continue;
+    const owned = row.reviews
+      .filter((r) => {
+        const a = reviewSource(r.id);
+        return !a || a.stage === target.stage;
+      })
+      .at(-1);
+    if (!owned || owned.verdict === row.reviewState) continue;
+    p.fusion = reviewResearchTaskArtifact(p.fusion, row.id, {
+      id: "stage-ownership:" + last.id,
+      at,
+      actor: "program",
+      reviewer: "stage-ownership",
+      verdict: owned.verdict,
+      reason: "恢复此阶段原已记录的裁定 " + owned.id + "。跨阶段引用与后续意见保留在历史中。",
+    });
   }
 }
 

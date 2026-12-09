@@ -80,6 +80,8 @@ function contextToken(p: ClaimAcceptanceProject, role: ResearchRole) {
     evidence: p.evidence,
     sourcesRead: p.sourceReads,
     claims: p.claims,
+    pathRecords: p.m3?.pathRecords,
+    pathReads: p.m3?.pathReads,
     registry: p.analysisRegistry,
     adoptions: p.analysisRunAdoptions,
     actualReads: p.analysisReads,
@@ -116,7 +118,11 @@ async function resultFileIssues(
 ): Promise<ResearchContentCheckIssue[]> {
   const failures = new Map<string, string | undefined>();
   const issues: ResearchContentCheckIssue[] = [];
-  for (const claim of p.claims?.claims.filter((item) => item.artifactId === artifactId) ?? []) {
+  const all = p.claims?.claims ?? [];
+  const replaced = new Set(all.map((c) => c.supersedesId).filter(Boolean));
+  for (const claim of all.filter(
+    (item) => item.artifactId === artifactId && !replaced.has(item.id),
+  )) {
     for (const reference of claim.evidence) {
       if (reference.kind !== "result") continue;
       if (!failures.has(reference.runId)) {

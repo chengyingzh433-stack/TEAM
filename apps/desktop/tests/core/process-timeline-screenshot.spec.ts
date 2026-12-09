@@ -78,7 +78,9 @@ test("saved conversations expand tools and route tree selections across modules 
     await waitForSelectedSessionReady(page, fixture);
     await waitForTimelineLayout(page);
     await page.evaluate(() => document.fonts.ready);
-    await expect(page.locator(".shell-sidebar__module-row")).toHaveCount(6);
+    await expect(
+      page.getByRole("navigation", { name: "新建" }).locator(":scope > button"),
+    ).toHaveCount(2);
     await expect(page.getByTestId("process-legend-item")).toHaveCount(16);
     const tree = page.getByTestId("process-tree");
     await expect(page.locator(".lhc")).toHaveCount(11);

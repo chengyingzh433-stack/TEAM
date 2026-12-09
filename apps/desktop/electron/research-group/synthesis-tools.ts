@@ -96,6 +96,12 @@ function boundaries(body: string, start: number, end: number): boolean {
     );
   return start < end && boundary(start) && boundary(end) && !!body.slice(start, end).trim();
 }
+// Earlier decisions stored the serialized question and options in the digest field.
+function synthesisInputDigest(input: { kind: string; digest: string }): string {
+  return input.kind === "decision" && input.digest.length > 512
+    ? researchHash(input.digest)
+    : input.digest;
+}
 function authenticOwner(p: SynthesisProject, owner: ResearchSynthesisOwner): boolean {
   const task = p.fusion?.tasks.find((row) => row.id === owner.taskId);
   const attempt = p.fusion?.attempts.find((row) => row.id === owner.attemptId);
@@ -116,7 +122,9 @@ function authenticOwner(p: SynthesisProject, owner: ResearchSynthesisOwner): boo
       (pin) =>
         p.fusion!.inputs.some(
           (row) =>
-            row.inputId === pin.inputId && row.version === pin.version && row.digest === pin.digest,
+            row.inputId === pin.inputId &&
+            row.version === pin.version &&
+            synthesisInputDigest(row) === pin.digest,
         ) &&
         [...attempt.inputRefs, ...(attempt.acquiredInputs ?? [])].some(
           (row) => row.inputId === pin.inputId && row.version === pin.version,
@@ -163,7 +171,11 @@ export function captureResearchSynthesisOwner(
       (inputs.has(ref.inputId) && inputs.get(ref.inputId)!.version !== ref.version)
     )
       throw new Error("综合任务实际输入已失效。");
-    inputs.set(ref.inputId, { inputId: ref.inputId, version: ref.version, digest: pin.digest });
+    inputs.set(ref.inputId, {
+      inputId: ref.inputId,
+      version: ref.version,
+      digest: synthesisInputDigest(pin),
+    });
   }
   const result: ResearchSynthesisOwner = {
     projectId: p.id,
@@ -1144,17 +1156,16 @@ export async function applyResearchSynthesisTool(
       )
     )
       throw new Error("此反证已是目标原有依赖；新反证不能重报已有来源。");
-    const selectedClaims = {
-      ...createResearchClaims(),
-      claims,
-      reviews: (p.claims?.reviews ?? []).filter((row) => r.claimIds.includes(row.claimId)),
-    };
-    const projected = projectResearchClaimSourceImpact(selectedClaims, {
-      sourceId: source.sourceId,
-      sourceSha256: source.sourceSha256,
-      reason: r.reason,
-      additionalClaimIds: r.claimIds,
-    });
+    const projected = projectResearchClaimSourceImpact(
+      p.claims ?? createResearchClaims(),
+      {
+        sourceId: source.sourceId,
+        sourceSha256: source.sourceSha256,
+        reason: r.reason,
+        additionalClaimIds: r.claimIds,
+      },
+      new Set(r.claimIds),
+    );
     const directTaskIds = [
       ...new Set([
         ...projected.affected.map((row) => counterTargetDraftPin(p, row.artifactId).taskId),

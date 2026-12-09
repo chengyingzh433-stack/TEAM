@@ -74,6 +74,7 @@ export interface NotificationPreferences {
 }
 
 export interface ComposerImageAttachment {
+  readonly fsPath?: string;
   readonly id: string;
   readonly kind: "image";
   readonly name: string;
@@ -288,7 +289,6 @@ export interface CreateWorktreeInput {
 }
 
 export type StartThreadInput = {
-  readonly assistantId?: string;
   readonly lancerZone?: string;
   readonly rootWorkspaceId: string;
   readonly environment: NewThreadEnvironment;

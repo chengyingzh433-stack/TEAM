@@ -1,3 +1,4 @@
+export { VERSION as piRuntimeVersion } from "@earendil-works/pi-coding-agent";
 export {
   applyHostUiRequestToExtensionUiState,
   createEmptyExtensionUiState,

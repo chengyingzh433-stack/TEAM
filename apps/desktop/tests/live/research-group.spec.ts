@@ -1,3 +1,4 @@
+import { setResearchMemberBudget } from "../helpers/research-member-budget";
 import { expect, test } from "@playwright/test";
 import { writeFile, chmod, readFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -67,7 +68,7 @@ test("real providers collaborate through the configured research scope", async (
     await harness.electronApp.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setSize(1480, 980),
     );
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
+    await page.getByRole("button", { name: "新建研究课题", exact: true }).click();
     if (!resumeProfile) {
       await openNewThread(page);
       const panel = page.getByRole("dialog", { name: "配置课题组阶段与模型", exact: true });
@@ -77,7 +78,7 @@ test("real providers collaborate through the configured research scope", async (
         .getByLabel("研究运行范围", { exact: true })
         .selectOption(fullPaper ? "paper" : "proposal");
       if (fullPaper) {
-        await panel.getByLabel("成员 Token 上限", { exact: true }).fill(budget ?? "8000000");
+        await setResearchMemberBudget(panel, budget ?? "8000000");
         if (!process.env.RESEARCH_MATERIALS_DIR)
           throw new Error("RESEARCH_MATERIALS_DIR is required for a real paper run.");
         await panel
@@ -134,7 +135,7 @@ test("real providers collaborate through the configured research scope", async (
       if (librarianSol || budget) {
         await page.getByRole("button", { name: "配置阶段、模型与知识库", exact: true }).click();
         const editor = page.getByRole("dialog", { name: "配置课题组阶段与模型", exact: true });
-        if (budget) await editor.getByLabel("成员 Token 上限", { exact: true }).fill(budget);
+        if (budget) await setResearchMemberBudget(editor, budget);
         if (librarianSol)
           for (let phase = 1; phase <= 7; phase++) {
             await editor

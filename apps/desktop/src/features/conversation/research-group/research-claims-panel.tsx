@@ -32,6 +32,7 @@ export function ResearchClaimsPanel({ ledger }: { ledger?: ResearchClaims }) {
       {ledger.claims.map((claim) => {
         const reviews = ledger.reviews.filter((review) => review.claimId === claim.id);
         const last = reviews.at(-1);
+        const replacement = ledger.claims.find((c) => c.supersedesId === claim.id);
         return (
           <details className="research-material-item" key={claim.id} data-claim-id={claim.id}>
             <summary>
@@ -47,12 +48,16 @@ export function ResearchClaimsPanel({ ledger }: { ledger?: ResearchClaims }) {
               </p>
               <p>正文摘要：{claim.bodySha256}</p>
             </details>
+            {replacement && <p>此登记已由 {replacement.id} 更正，原意见保留供回查。</p>}
+            {claim.supersedesId && <p>更正原登记 {claim.supersedesId}，请核对此处原句和依据。</p>}
             {claim.evidence.map((evidence, index) => (
               <details key={index}>
                 <summary>
                   {evidence.kind === "source"
                     ? `${evidence.relation === "counterevidence" ? "相反证据" : "支持依据"} · ${evidence.sourceId}`
-                    : `实际结果 · ${evidence.runId}`}
+                    : evidence.kind === "path-record"
+                      ? `子问题分析 · ${evidence.recordId}`
+                      : `实际结果 · ${evidence.runId}`}
                 </summary>
                 {evidence.kind === "source" ? (
                   <>
@@ -63,6 +68,10 @@ export function ResearchClaimsPanel({ ledger }: { ledger?: ResearchClaims }) {
                     <blockquote>{evidence.exactText}</blockquote>
                     <p>来源摘要：{evidence.sourceSha256}</p>
                   </>
+                ) : evidence.kind === "path-record" ? (
+                  <p>
+                    分析记录版本 {evidence.recordSha256}，关联 {evidence.sourcePins.length} 份原文。
+                  </p>
                 ) : (
                   <>
                     <p>结果字段：{evidence.path.join(" → ")}</p>

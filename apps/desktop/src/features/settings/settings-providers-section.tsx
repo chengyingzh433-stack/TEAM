@@ -20,6 +20,7 @@ const COLLAPSED_AVAILABLE_COUNT = 8;
 
 /** Subscription sign-ins and API-key vendors surfaced first, in display order. */
 const QUICK_SUBSCRIPTION_PROVIDER_IDS = [
+  "openai",
   "openai-codex",
   "xai",
   "anthropic",
@@ -31,7 +32,6 @@ const QUICK_API_KEY_PROVIDER_IDS = [
   "moonshotai-cn",
   "moonshotai",
   "openrouter",
-  "openai",
   "google",
   "zai-coding-cn",
   "qwen-token-plan-cn",

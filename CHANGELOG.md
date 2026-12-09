@@ -1,5 +1,12 @@
 # Changelog
 
+## TEAM 1.1.0-beta.3 — 2026-12-09
+
+- Replace legacy assistant ownership with project-based conversation navigation, simplified sidebar creation, and template cards for research teams and writing styles.
+- Keep desktop sign-ins and research model choices consistent across accounts, support pre-creation role defaults with stage overrides, opt-in research budgets, mid-project role edits, per-project context limits with native compaction, and in-app verified Pi runtime update checks.
+- Strengthen manuscript review and teaching deliverables: keep adopted materials across revisions, bind discussion drafts to their active version and turn, verify archived HTML against original deliveries, preserve classroom figures through export/archive, export classroom handouts to printable Word with editable blank rows, and open reviewed research documents in the system viewer.
+- Ship Apple Silicon macOS preview DMG and ZIP with bundled Electron, Pi SDK, production dependencies and pinned rg/fd tools (ad-hoc preview, not Apple Developer ID signed or notarized).
+
 ## TEAM 1.1.0-beta.2 — 2026-11-17
 
 - Ship Apple Silicon macOS preview DMG and ZIP with Electron, Pi SDK, production dependencies and pinned rg/fd tools.

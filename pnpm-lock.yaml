@@ -248,6 +248,9 @@ importers:
       lru-cache:
         specifier: ^11.1.0
         version: 11.2.7
+      mdast-util-from-markdown:
+        specifier: ^2.0.3
+        version: 2.0.3
       mime-types:
         specifier: ^3.0.2
         version: 3.0.2

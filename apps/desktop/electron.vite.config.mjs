@@ -20,7 +20,8 @@ export default defineConfig(({ command }) => {
         emptyOutDir: cleanOutputs,
         rollupOptions: {
           input: {
-            main: path.resolve(projectRoot, "electron/main.ts"),
+            main: path.resolve(projectRoot, "electron/bootstrap.ts"),
+            "desktop-main": path.resolve(projectRoot, "electron/main.ts"),
           },
         },
       },

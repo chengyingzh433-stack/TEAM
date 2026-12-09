@@ -31,6 +31,7 @@ import {
   reportResearchLanguageRevision,
 } from "./language-revisions";
 import { activeFusionAttempt, fusionRoleStage } from "./fusion-task-runtime";
+import { researchEditorialBrief } from "./language-editorial";
 import {
   stageManuscript,
   isCurrentResearchArtifact,
@@ -250,6 +251,7 @@ export function applyResearchLanguageTool(
       revisions: researchLanguageStatus(p).filter((revision) => visible(revision.targetId)),
       dispositions: p.languageDispositions?.filter((row) => visible(row.artifactId)),
       currentManuscriptId: stageManuscript(p, fusionRoleStage(p, role) ?? p.currentStage)?.id,
+      editorialBrief: researchEditorialBrief(p),
       boundary:
         "程序定位确定性问题和风险候选；每个改动段落由 A/B 本人实读双稿复核。新稿不得继承旧检查。",
     };
@@ -276,6 +278,14 @@ export function applyResearchLanguageTool(
     if (!scope && raw.scopeId !== undefined) throw new Error("授权范围不存在。");
     if (selected && (scope?.id !== selected.id || baseline.id !== selected.baseline.id))
       throw new Error("请使用用户最新选定的实际基线和段落；旧的全稿授权不能扩大本次范围。");
+    if (
+      !selected &&
+      ((target.languageBaselineId && target.languageBaselineId !== baseline.id) ||
+        p.languageRevisions?.some(
+          (row) => row.target.id === target.id && row.baseline.id !== baseline.id,
+        ))
+    )
+      throw new Error("该稿已固定改写基线。请对照已登记的双稿，修改后保存新版本。");
     if (!scope) {
       if (
         (p.goal ?? "paper") !== "paper" ||
@@ -425,7 +435,29 @@ export function applyResearchLanguageTool(
   languageObject(raw, ["operation", "languageRevisionId"]);
   if (raw.operation !== "language-check") throw new Error("无效语言操作。");
   const revision = currentRevision(p, raw.languageRevisionId, role);
-  return reportResearchLanguageRevision(revision, artifacts(p));
+  const report = reportResearchLanguageRevision(revision, artifacts(p));
+  if (report.status !== "blocked" && report.status !== "content-review-required") return report;
+  const stage = fusionRoleStage(p, role) ?? p.currentStage;
+  const selected = latestResearchLanguageSelection(p, stage);
+  return {
+    ...report,
+    recovery: {
+      disputedUnits: revision.semanticReviews
+        .filter((review) => review.classification === "substantive-change")
+        .map(({ reason, coverage }) => ({ reason, unitIds: coverage.map((unit) => unit.unitId) })),
+      publishFields: {
+        operation: "publish",
+        kind: "stage-revision",
+        revision: p.revision,
+        stage,
+        refs: [revision.target.id],
+        languageBaselineId: selected?.baseline.id ?? revision.baseline.id,
+        languageScopeId: selected?.id ?? revision.authorization.id,
+      },
+      instruction:
+        "从 hardIssues 的双稿区间或 disputedUnits 所指的改动段定位问题，用 language-read 对读原句和改句。以当前稿为底，按最新授权恢复有问题的数字、措辞或段落，保留其他已核修改。A 先用 read 取得 refs 所列稿件，再用 publishFields 连同完整 content 及本任务实际引用发布新版本。限定章节任务还须按原范围给出 scopeEdits。双方对新稿重新复核。若决定保留改变解释的修订，先按实质修订流程论证其依据。",
+    },
+  };
 }
 
 export function assertResearchLanguageAcceptance(

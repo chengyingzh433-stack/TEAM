@@ -25,7 +25,7 @@ export function taskLimits(env: NodeJS.ProcessEnv = process.env): TaskLimits {
     concurrent: limit("LANCER_MAX_CONCURRENT_BRANCHES", 8, 64),
     depth: limit("LANCER_MAX_BRANCH_DEPTH", 4, 16),
     children: limit("LANCER_MAX_TREE_BRANCHES", 32, 256),
-    tokens: limit("LANCER_MAX_TREE_TOKENS", 500_000, 100_000_000),
+    tokens: limit("LANCER_MAX_TREE_TOKENS", Infinity, 100_000_000),
   };
 }
 const refOf = (child: Child): SessionRef => ({
@@ -56,6 +56,7 @@ export function assertTaskTokenBudget(
   usage: (ref: SessionRef) => SessionUsageSnapshot | undefined,
   limits = taskLimits(),
 ): void {
+  if (limits.tokens === Infinity) return;
   const key = sessionKey(taskAncestry(children, ref).root);
   const refs = new Map<string, SessionRef>([[key, taskAncestry(children, ref).root]]);
   for (const child of children) {

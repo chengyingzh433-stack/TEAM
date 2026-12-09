@@ -124,7 +124,13 @@ async function fixture() {
     outputs:
       id === "describe"
         ? ["descriptive"]
-        : ["regression.coefficients", "regression.rSquared", "regression.sampleSize"],
+        : [
+            "regression.coefficients",
+            "regression.rSquared",
+            "regression.sampleSize",
+            "regression.residualRmse",
+            "regression.residualStandardError",
+          ],
     reviewPlan: "B 实际读取并同引擎复跑，另给解释意见。",
     registrationReason: "软件验收预先计划，非外部预注册。",
     timing: "prospective",
@@ -150,6 +156,13 @@ test("host tools execute all adopted plans, separate replay from interpretation,
   const s = await fixture();
   for (const id of ["main", "comparison", "describe"])
     await s.tool("lead", { operation: "register-analysis", plan: s.plan(id) });
+  expect(await s.tool("lead", { operation: "analysis-registry" })).toMatchObject({
+    executionEngine: "csv-quantitative-2",
+    olsOutputDefinitions: {
+      "regression.residualRmse": expect.stringContaining("sampleSize"),
+      "regression.residualStandardError": expect.stringContaining("residualDf"),
+    },
+  });
   expect(
     s.p.analysisRegistry!.plans.every((plan) => plan.dataset.sha256 === researchHash(csv)),
   ).toBe(true);

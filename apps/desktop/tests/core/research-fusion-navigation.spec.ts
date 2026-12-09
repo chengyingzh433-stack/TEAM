@@ -1,3 +1,5 @@
+import { setResearchMemberBudget } from "../helpers/research-member-budget";
+import { openOptionalTemplates } from "../helpers/sidebar-templates";
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -16,7 +18,6 @@ import {
   launchDesktop,
   makeUserDataDir,
   makeWorkspace,
-  openNewThread,
   seedAgentDir,
   seedNamedTextSessionFixture,
 } from "../helpers/electron-app";
@@ -81,8 +82,7 @@ test("fusion configuration separates entry and goal, keeps budget, and restores 
     await harness.electronApp.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setSize(1480, 980),
     );
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
-    await openNewThread(page);
+    await page.getByRole("button", { name: "新建研究课题", exact: true }).click();
     let editor = page.getByRole("dialog", { name: "配置课题组阶段与模型", exact: true });
     await expect(editor.getByLabel("研究流程版本", { exact: true })).toHaveValue("fusion-v2");
     await expect(editor.locator("fieldset[data-stage-id]")).toHaveCount(9);
@@ -93,7 +93,9 @@ test("fusion configuration separates entry and goal, keeps budget, and restores 
     ).toEqual(FUSION_STAGE_IDS);
     await expect(editor.getByLabel("本轮研究目标", { exact: true })).toHaveValue("design");
     await editor.getByLabel("课程知识库目录", { exact: true }).fill(f.kb);
-    await editor.getByLabel("成员 Token 上限", { exact: true }).fill("42000");
+    await expect(editor.getByLabel("成员 Token 上限", { exact: true })).toHaveCount(0);
+    await expect(editor.getByLabel("自动压缩阈值（%）")).toBeVisible();
+    await setResearchMemberBudget(editor, "42000");
     for (const entry of ["discovery", "idea", "materials", "manuscript", "task"]) {
       await editor.getByLabel("研究入口", { exact: true }).selectOption(entry);
       await expect(editor.getByLabel("本轮研究目标", { exact: true })).toHaveValue("design");
@@ -128,6 +130,7 @@ test("fusion configuration separates entry and goal, keeps budget, and restores 
     await expect(
       editor.getByLabel("阶段 1 导师模型", { exact: true }).locator("option"),
     ).toHaveCount(4);
+    await editor.locator("summary").filter({ hasText: "按阶段例外设置" }).click();
     for (let index = 0; index < FUSION_STAGE_IDS.length; index++) {
       const field = editor.locator(`fieldset[data-stage-id="${FUSION_STAGE_IDS[index]}"]`);
       await field
@@ -169,8 +172,7 @@ test("fusion configuration separates entry and goal, keeps budget, and restores 
     await expect
       .poll(async () => (await getDesktopState(page)).researchGroups?.config)
       .toEqual(config);
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
-    await openNewThread(page);
+    await page.getByRole("button", { name: "新建研究课题", exact: true }).click();
     await page.getByRole("button", { name: "配置阶段、模型与知识库", exact: true }).click();
     editor = page.getByRole("dialog", { name: "配置课题组阶段与模型", exact: true });
     await expect(editor.getByLabel("研究入口", { exact: true })).toHaveValue("materials");
@@ -305,9 +307,8 @@ test("opening legacy two and seven stage projects and saving a fusion template p
     );
     harness = await f.launch();
     page = await harness.firstWindow();
-    await page
-      .getByRole("button", { name: "教育研究课题组", exact: true })
-      .click({ button: "right" });
+    await openOptionalTemplates(page);
+    await page.getByRole("button", { name: "设置模板：教育研究课题组", exact: true }).click();
     const manager = page.getByRole("dialog", { name: "管理模块", exact: true });
     await manager.getByRole("button", { name: "配置阶段、角色与模型", exact: true }).click();
     const savedEditor = page.getByRole("dialog", { name: "配置课题组阶段与模型", exact: true });
@@ -323,7 +324,6 @@ test("opening legacy two and seven stage projects and saving a fusion template p
     expect(retainedTemplate.stages).toEqual(researchStages().slice(0, 2));
     expect(retainedTemplate.memberTokenBudget).toBe(38000);
     await manager.getByRole("button", { name: "取消", exact: true }).click();
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
     for (const project of projects) {
       const group = page.locator(`[data-project-id="${project.id}"]`);
       await expect(group).toBeVisible();
@@ -344,7 +344,7 @@ test("opening legacy two and seven stage projects and saving a fusion template p
       await editor.getByRole("button", { name: "取消", exact: true }).click();
     }
     expect((await getDesktopState(page)).researchGroups!.projects).toEqual(projects);
-    await openNewThread(page);
+    await page.getByRole("button", { name: "新建研究课题", exact: true }).click();
     await page.getByRole("button", { name: "配置阶段、模型与知识库", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "配置课题组阶段与模型", exact: true });
     await expect(editor.getByLabel("研究流程版本", { exact: true })).toHaveValue("fusion-v2");

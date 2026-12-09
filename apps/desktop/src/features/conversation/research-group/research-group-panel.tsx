@@ -1,3 +1,7 @@
+import { currentTeachingArtifact } from "../../../../contracts/teaching-inquiry";
+import { TeachingMethodLibraryPanel } from "./teaching-method-library-panel";
+import { TeachingDeliveriesPanel } from "./teaching-deliveries-panel";
+import { ResearchLiveRoles } from "./research-live-roles";
 import { ResearchDiscussionPanel } from "./research-discussion-panel";
 import { ResearchCurrentHelp } from "./research-current-help";
 import { ResearchUsagePanel } from "./research-usage-panel";
@@ -34,6 +38,7 @@ import { conversationZoneId } from "../../../../contracts/lancer-zones";
 import type { LiveProcessInput } from "../lancer-process/live-model";
 import { buildModelOptions } from "../composer-commands";
 import { MessageMarkdown } from "../message-markdown";
+import { WorkspaceDocumentLink } from "../workspace-document-link";
 import { ResearchStageEditor } from "./research-stage-editor";
 import "./research-group.css";
 
@@ -94,6 +99,7 @@ function ResearchGroupContent({ input, onSelectThread }: Parameters<typeof Resea
     [error, setError] = useState("");
   const [allEvents, setAllEvents] = useState(false);
   const [conditions, setConditions] = useState("");
+  const [editingRoles, setEditingRoles] = useState(false);
   const options = buildModelOptions(input.runtime);
   const act = async (action: ResearchGroupAction) => {
     setBusy(true);
@@ -114,6 +120,7 @@ function ResearchGroupContent({ input, onSelectThread }: Parameters<typeof Resea
     .filter(
       (a) =>
         ["review", "stage-review"].includes(a.kind) &&
+        (!project?.teachingWorkflow || currentTeachingArtifact(project, a)) &&
         (!a.stage || a.stage === project?.currentStage),
     )
     .at(-1);
@@ -173,6 +180,15 @@ function ResearchGroupContent({ input, onSelectThread }: Parameters<typeof Resea
           >
             配置阶段、模型与知识库
           </button>
+          {project && (
+            <button
+              type="button"
+              aria-expanded={editingRoles}
+              onClick={() => setEditingRoles(!editingRoles)}
+            >
+              调整课题角色
+            </button>
+          )}
           {project ? (
             <button
               type="button"
@@ -207,6 +223,15 @@ function ResearchGroupContent({ input, onSelectThread }: Parameters<typeof Resea
           ) : null}
         </div>
       </div>
+      {editingRoles && project && (
+        <ResearchLiveRoles
+          project={project}
+          options={options}
+          onSave={(role, setting) =>
+            act({ kind: "set-role-setting", target: project.root, role, setting })
+          }
+        />
+      )}
       {editing ? (
         <ResearchStageEditor
           initialConfig={{
@@ -214,6 +239,8 @@ function ResearchGroupContent({ input, onSelectThread }: Parameters<typeof Resea
             ...(project?.stages ? { stages: project.stages } : {}),
             ...(project
               ? {
+                  roleModelDefaults: true,
+                  models: project.m3?.defaultModels ?? {},
                   workflowVersion: project.workflowVersion,
                   methodVersion: project.methodVersion,
                   entry: project.entry,
@@ -226,6 +253,7 @@ function ResearchGroupContent({ input, onSelectThread }: Parameters<typeof Resea
                     project.evidence?.directory ??
                     state?.config.materialsDir,
                   memberTokenBudget: project.memberTokenBudget,
+                  contextPolicy: project.contextPolicy,
                 }
               : {}),
           }}
@@ -264,6 +292,12 @@ function ResearchGroupContent({ input, onSelectThread }: Parameters<typeof Resea
             </p>
           ) : (
             <p className="research-group-source">旧研究流程 · 原阶段配置与历史保留</p>
+          )}
+          {project.teachingWorkflow && state && (
+            <TeachingMethodLibraryPanel project={project} state={state} busy={busy} act={act} />
+          )}
+          {project.teachingWorkflow && (
+            <TeachingDeliveriesPanel act={act} busy={busy} project={project} />
           )}
           {project.fusion ? (
             <ResearchTaskControls
@@ -440,18 +474,9 @@ function ResearchGroupContent({ input, onSelectThread }: Parameters<typeof Resea
                   <p>
                     {item.reason}（{new Date(item.at).toLocaleString()}）
                   </p>
-                  {input.onOpenDeliverable ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void input.onOpenDeliverable!(item.files.html).catch((e) =>
-                          setError(String(e)),
-                        )
-                      }
-                    >
-                      打开旧版接受稿
-                    </button>
-                  ) : null}
+                  <WorkspaceDocumentLink path={item.files.html}>
+                    打开旧版接受稿
+                  </WorkspaceDocumentLink>
                 </div>
               ))}
             </details>
@@ -477,57 +502,65 @@ function ResearchGroupContent({ input, onSelectThread }: Parameters<typeof Resea
               </button>
             </div>
           ) : null}
-          {project.reviewPapers?.length && input.onOpenDeliverable ? (
+          {project.reviewPapers?.length ? (
             <details>
               <summary>审阅稿交付（不代表接受）</summary>
               {project.reviewPapers.map((paper) => (
                 <div key={paper.files.provenance}>
                   输入版本 {paper.revision} · 稿件 {paper.manuscriptId}
                   {Object.entries(paper.files).map(([format, file]) => (
-                    <button
-                      key={format}
-                      type="button"
-                      onClick={() =>
-                        void input.onOpenDeliverable!(file).catch((e) => setError(String(e)))
-                      }
-                    >
+                    <WorkspaceDocumentLink key={format} path={file}>
                       {format}
-                    </button>
+                    </WorkspaceDocumentLink>
                   ))}
                 </div>
               ))}
             </details>
           ) : null}
-          {project.finalPaper && input.onOpenDeliverable ? (
+          {project.finalPaper ? (
             <div className="research-group-actions">
-              {Object.entries({
-                ...(project.finalPaper.docx ? { docx: "打开可编辑 Word" } : {}),
-                markdown: "打开论文终稿",
-                html: "打开带目录论文",
-                provenance: "查看研究溯源",
-              }).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() =>
-                    void input.onOpenDeliverable!(
-                      project.finalPaper![key as keyof typeof project.finalPaper]!,
-                    ).catch((e) => setError(String(e)))
-                  }
-                >
-                  {label}
-                </button>
-              ))}
+              {(
+                [
+                  [project.finalPaper.docx, "打开可编辑 Word"],
+                  [project.finalPaper.markdown, "打开论文终稿"],
+                  [project.finalPaper.html, "打开带目录论文"],
+                  [project.finalPaper.provenance, "查看研究溯源"],
+                ] as const
+              ).map(
+                ([file, label]) =>
+                  file && (
+                    <WorkspaceDocumentLink key={label} path={file}>
+                      {label}
+                    </WorkspaceDocumentLink>
+                  ),
+              )}
             </div>
           ) : null}
           {state ? <ResearchUsagePanel state={state} project={project} /> : null}
-          <ResearchArchiveControl
-            project={project}
-            busy={busy}
-            run={run}
-            open={input.onOpenDeliverable}
-          />
+          <ResearchArchiveControl project={project} busy={busy} run={run} />
           <p className="research-group-objective">{project.objective}</p>
+          {!!project.attachmentRefs?.length && (
+            <details className="research-chat-files">
+              <summary>已接收的附件（{project.attachmentRefs.length}）</summary>
+              <ul>
+                {project.attachmentRefs.map((file) => (
+                  <li key={file.id}>
+                    <strong>{file.name}</strong>
+                    <div>{file.path}</div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        run({ kind: "import-chat-attachment", target, attachmentId: file.id })
+                      }
+                    >
+                      导入为候选材料
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {needsNewInput ? (
             project.scope === "paper" &&
             !["question", "review"].includes(project.currentStage ?? "question") ? (
@@ -690,16 +723,7 @@ function ResearchGroupContent({ input, onSelectThread }: Parameters<typeof Resea
                       完整案例 {String(run.result.completeRows)} / {String(run.result.totalRows)} ·
                       结果摘要 {run.sha256.slice(0, 12)}
                     </p>
-                    {input.onOpenDeliverable ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void input.onOpenDeliverable!(run.file).catch((e) => setError(String(e)))
-                        }
-                      >
-                        查看实际结果
-                      </button>
-                    ) : null}
+                    <WorkspaceDocumentLink path={run.file}>查看实际结果</WorkspaceDocumentLink>
                   </div>
                 ))}
             </details>
@@ -742,18 +766,11 @@ function ResearchGroupContent({ input, onSelectThread }: Parameters<typeof Resea
                     .map((id) => kinds[artifacts.find((x) => x.id === id)?.kind ?? ""] ?? id)
                     .join("、") || "独立判断 / 课程方法"}
                 </p>
-                {input.onOpenDeliverable ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void input.onOpenDeliverable!(
-                        `${project.workspacePath}/.lancer/research-groups/${project.id}/${a.id}.md`,
-                      ).catch((e) => setError(String(e)))
-                    }
-                  >
-                    打开成果文档
-                  </button>
-                ) : null}
+                <WorkspaceDocumentLink
+                  path={`${project.workspacePath}/.lancer/research-groups/${project.id}/${a.id}.md`}
+                >
+                  打开成果文档
+                </WorkspaceDocumentLink>
               </details>
             ))}
           </details>

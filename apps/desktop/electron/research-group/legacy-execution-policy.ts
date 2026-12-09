@@ -38,6 +38,7 @@ export function reserveLegacyExecution(
     revision: p.revision,
     role,
     state: "prepared",
+    roleModel: p.roleSettings?.[role]?.model,
     preparedAt: at,
     reservedTokens: researchRequestReservation(prompt),
   };

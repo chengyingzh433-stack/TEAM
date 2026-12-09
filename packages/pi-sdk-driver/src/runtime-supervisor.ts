@@ -147,7 +147,9 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
     const context = await this.ensureContext(workspace);
     const provider = context.modelRuntime.getProvider(providerId);
     const authType: LoginAuthType = provider?.auth.oauth ? "oauth" : "api_key";
-    await context.modelRuntime.login(providerId, authType, toAuthInteraction(callbacks));
+    await context.modelRuntime.login(providerId, authType, toAuthInteraction(callbacks), {
+      getDeviceId: () => context.settingsManager.getOrCreateDeviceId(),
+    });
     await this.reloadResources(context);
     await this.autoEnableModelsForAuthenticatedProviders(context, [providerId]);
     return this.buildSnapshot(context);
@@ -760,7 +762,17 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
       return;
     }
 
-    const candidateProviderSet = new Set(candidateProviderIds);
+    const alreadySelected = new Set(
+      models
+        .filter(
+          (model) =>
+            model.available && currentPatterns.includes(`${model.providerId}/${model.modelId}`),
+        )
+        .map((model) => model.providerId),
+    );
+    const candidateProviderSet = new Set(
+      candidateProviderIds.filter((id) => !alreadySelected.has(id)),
+    );
     const nextPatterns = mergeEnabledModelPatterns(
       currentPatterns,
       models
@@ -1215,6 +1227,7 @@ function toAuthInteraction(callbacks: RuntimeLoginCallbacks): LoginInteraction {
       }
       return callbacks.onPrompt({
         message: prompt.message,
+        ...(prompt.signal ? { signal: prompt.signal } : {}),
         allowEmpty: false,
         ...(prompt.placeholder ? { placeholder: prompt.placeholder } : {}),
       });

@@ -1,5 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { calculateResearchData } from "../../electron/research-group/analysis";
+import { registeredAnalysisReplayScript } from "../../electron/research-group/analysis-result-reuse";
 import type { ResearchDataset } from "../../contracts/research-evidence";
 import type {
   RegisteredResearchAnalysisPlan,
@@ -67,6 +73,65 @@ function execute(
     ...extra,
   });
 }
+
+test("legacy OLS pins survive loading, registered replay and Node replay alongside a fresh v2 result", async ({}, testInfo) => {
+  const registered = registerResearchAnalysisPlan(createResearchAnalysisRegistry(), plan("main"));
+  const current = execute(registered, "main");
+  // Exact result and complete run hashes captured from the original v1 implementation.
+  const historical = {
+    ...current.run,
+    engine: "csv-quantitative-1",
+    result: calculateResearchData(
+      current.calculationInput,
+      ",",
+      current.run.spec,
+      "csv-quantitative-1",
+    ),
+    resultSha256: "8a45e185eea7acf05d55b4e85b62c0dbf97b8b409e938703390e74dfd8aa71b0",
+    runSha256: "869169351d741f2ec3bb0e138f4979bd514b3e51e94081a4c66c2aff088f5b1d",
+  };
+  const bytes = JSON.stringify({ ...registered, runs: [historical] });
+  const restored = decodeResearchAnalysisRegistry(JSON.parse(bytes));
+  expect(JSON.stringify(restored)).toBe(bytes);
+  expect(researchAnalysisRegistryReport(restored, [dataset])[0]!.runIds).toEqual([historical.id]);
+  const oldReplay = execute(restored, "main", 2, { replayOf: historical.id });
+  expect(oldReplay.run.verification).toEqual({
+    level: "same-engine-replay",
+    replayOf: historical.id,
+    matches: true,
+  });
+  expect(oldReplay.run.resultSha256).toBe(historical.resultSha256);
+  expect(oldReplay.run.engine).toBe("csv-quantitative-1");
+  const fresh = execute(oldReplay.registry, "main", 3);
+  expect(fresh.run.engine).toBe("csv-quantitative-2");
+  expect(fresh.run.resultSha256).not.toBe(historical.resultSha256);
+  expect(fresh.registry.runs[0]).toEqual(historical);
+  const withErrors = plan("errors", {
+    outputs: ["regression.residualRmse", "regression.residualStandardError"],
+  });
+  expect(researchAnalysisCapability(withErrors).supported).toBe(true);
+  expect(researchAnalysisCapability(withErrors, historical.engine).supported).toBe(false);
+  for (const job of [oldReplay, fresh]) {
+    const dir = testInfo.outputPath(job.run.engine);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "input.csv"), csv);
+    await writeFile(join(dir, "calculation-input.csv"), job.calculationInput);
+    await writeFile(join(dir, "registered-run.json"), JSON.stringify(job.run));
+    await writeFile(join(dir, "replay.mjs"), registeredAnalysisReplayScript());
+    const { stdout } = await promisify(execFile)(process.execPath, [join(dir, "replay.mjs")]);
+    expect(JSON.parse(stdout)).toEqual({
+      verification: "same-engine-replay",
+      result: job.run.result,
+    });
+    await writeFile(
+      join(dir, "registered-run.json"),
+      JSON.stringify({ ...job.run, engine: "other" }),
+    );
+    await expect(promisify(execFile)(process.execPath, [join(dir, "replay.mjs")])).rejects.toThrow(
+      "Analysis registration changed",
+    );
+  }
+});
 
 test("registered main, comparison and descriptive plans actually execute with explicit shared derived sample and replay provenance", () => {
   const selected: RegisteredResearchAnalysisPlan["sample"] = {
@@ -549,6 +614,12 @@ test("persistence decoding validates spec, row accounting and replay claims even
     },
     (r) => {
       r.runs[0]!.result.regression = { coefficients: { intercept: 1, x: 2 } };
+    },
+    (r) => {
+      delete (r.runs[0]!.result.regression as Record<string, unknown>).residualStandardError;
+    },
+    (r) => {
+      (r.runs[0]!.result.regression as Record<string, unknown>).residualStandardError = -1;
     },
     (r) => {
       r.runs[1]!.verification = {

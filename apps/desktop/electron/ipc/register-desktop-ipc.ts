@@ -1,3 +1,4 @@
+import { piUpdate } from "../platform/pi-update";
 import { decodeResearchAction } from "../../contracts/research-group";
 import { registerDoubaoAppRequests } from "./doubao-app-requests";
 import type { DoubaoAppService } from "../doubao-app/service";
@@ -186,6 +187,7 @@ export interface DesktopIpcCapabilities {
   readonly ping: () => string;
   readonly theme: ThemeManager;
   readonly openExternal: (url: string) => Promise<void>;
+  readonly createLocalProject: (window: BrowserWindow, name: string) => Promise<DesktopAppState>;
   readonly pickWorkspace: (window: BrowserWindow) => Promise<DesktopAppState>;
   readonly createLoginCallbacks: (
     window: BrowserWindow,
@@ -241,6 +243,21 @@ export function registerDesktopIpc({
   capabilities,
 }: RegisterDesktopIpcOptions): void {
   const handleMainFrame = mainFrameHandler(windows);
+  handleMainFrame(
+    desktopIpc.piUpdate,
+    (raw) => {
+      if (
+        raw !== "status" &&
+        raw !== "check" &&
+        raw !== "install" &&
+        raw !== "enable" &&
+        raw !== "disable"
+      )
+        throw Error("Invalid Pi update action");
+      return raw;
+    },
+    piUpdate,
+  );
   registerReviewRequests(handleMainFrame, owners.review);
   if (capabilities.doubaoApp) registerDoubaoAppRequests(handleMainFrame, capabilities.doubaoApp);
   registerExtensionViewRequests(handleMainFrame, windows, owners.extensionViews);
@@ -330,6 +347,11 @@ export function registerDesktopIpc({
   ipcMain.handle(desktopIpc.addWorkspacePath, (event, rawPath: unknown) =>
     run(event, () => owners.workspace.addWorkspace(expectNonEmptyString(rawPath, "workspacePath"))),
   );
+  ipcMain.handle(desktopIpc.createLocalProject, (event, rawName: unknown) => {
+    const name = expectNonEmptyString(rawName, "project name").trim();
+    if (!name || name.length > 100) throw new Error("项目名称须为 1 至 100 字。");
+    return capabilities.createLocalProject(senderWindow(windows, event), name);
+  });
   ipcMain.handle(desktopIpc.pickWorkspace, (event) =>
     capabilities.pickWorkspace(senderWindow(windows, event)),
   );

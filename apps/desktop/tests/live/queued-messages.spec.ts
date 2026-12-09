@@ -38,7 +38,7 @@ test("queues follow-ups with Enter and steers the current run with Cmd+Enter", a
 
     await window
       .getByRole("complementary")
-      .getByRole("button", { name: "New thread", exact: true })
+      .getByRole("button", { name: "新建对话", exact: true })
       .click();
     await window
       .getByLabel("New thread prompt")

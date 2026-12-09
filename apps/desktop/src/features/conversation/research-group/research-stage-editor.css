@@ -137,3 +137,43 @@
     padding: 10px;
   }
 }
+
+.research-stage-editor__exceptions {
+  margin-block: 18px;
+  padding: 10px 16px;
+  border: 1px solid var(--line, #ddd);
+  border-radius: 5px;
+}
+.research-stage-editor__exceptions > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.research-stage-editor__exceptions > summary span {
+  font-weight: 400;
+  color: var(--text-muted, #777);
+}
+.research-live-roles {
+  margin-block: 0.6rem;
+}
+.research-live-roles details {
+  padding: 0.55rem 0.7rem;
+  margin-block: 0.35rem;
+  border: 1px solid var(--border, #ddd);
+  border-radius: 0.5rem;
+}
+.research-live-roles summary {
+  cursor: pointer;
+}
+.research-live-roles fieldset {
+  display: grid;
+  gap: 0.5rem;
+  border: 0;
+  padding: 0.6rem 0 0;
+}
+.research-live-roles textarea {
+  display: block;
+  width: 100%;
+}
+.research-live-roles button {
+  justify-self: start;
+}

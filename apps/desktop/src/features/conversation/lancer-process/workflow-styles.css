@@ -222,3 +222,16 @@
     grid-template-columns: 1fr;
   }
 }
+
+.module-workflow-preview {
+  margin: 4px 12px;
+  font-size: 13px;
+}
+.module-workflow-preview summary {
+  cursor: pointer;
+}
+.module-workflow-preview ol {
+  max-height: 22vh;
+  overflow: auto;
+  margin-block: 6px;
+}

@@ -1,10 +1,10 @@
 # TEAM macOS 安装测试版
 
-版本：1.1.0-beta.2。适用于 Apple Silicon（M 系列）Mac，最低系统目标 macOS 13。Intel Mac 暂不提供此包。
+版本：1.1.0-beta.3。适用于 Apple Silicon（M 系列）Mac，最低系统目标 macOS 13。Intel Mac 暂不提供此包。
 
 ## 下载与安装
 
-1. 在 [TEAM 发布页](https://github.com/chengyingzh433-stack/TEAM/releases/tag/v1.1.0-beta.2)下载 `TEAM-1.1.0-beta.2-arm64-preview.dmg`。
+1. 在 [TEAM 发布页](https://github.com/chengyingzh433-stack/TEAM/releases/tag/v1.1.0-beta.3)下载 `TEAM-1.1.0-beta.3-arm64-preview.dmg`。
 2. 打开 DMG，将 **TEAM.app 拖到 Applications（应用程序）**，复制完成后推出磁盘映像。
 3. 从应用程序打开 TEAM。在“模型与账号”中配置自己的账号或 API Key，并选择实际可用的模型。
 4. 添加自己的工作区、研究材料和方法知识库，再创建课题。模型服务费用由自己的账号承担。

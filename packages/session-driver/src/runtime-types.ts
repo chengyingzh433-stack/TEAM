@@ -119,6 +119,7 @@ export interface RuntimeLoginAuthInfo {
 }
 
 export interface RuntimeLoginPrompt {
+  readonly signal?: AbortSignal;
   readonly message: string;
   readonly placeholder?: string;
   readonly allowEmpty?: boolean;

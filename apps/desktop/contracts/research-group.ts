@@ -1,3 +1,12 @@
+import { decodeClassroomTrial, type ClassroomTrial } from "./teaching-inquiry";
+import {
+  decodeMethodSelection,
+  type MethodSelection,
+  type TeachingMethodCandidate,
+  type PublishedTeachingMethod,
+  decodeShareableMethod,
+  type ShareableTeachingMethod,
+} from "./teaching-method-library";
 import { decodeResearchDiscussionInput, type ResearchDiscussionInput } from "./research-discussion";
 import {
   decodeArchiveSelection,
@@ -210,12 +219,17 @@ export const DEFAULT_RESEARCH_STAGES: readonly ResearchStage[] = [
 ];
 export function researchStages(
   config: {
+    roleModelDefaults?: true;
     models?: ResearchConfig["models"];
     stages?: readonly ResearchStage[];
     workflowVersion?: ResearchMethodConfig["workflowVersion"];
     path?: ResearchMethodConfig["path"];
   } = {},
 ): ResearchStage[] {
+  if (config.roleModelDefaults) {
+    const stages = researchStages({ ...config, roleModelDefaults: undefined, models: {} });
+    return stages.map((stage) => ({ ...stage, models: { ...config.models, ...stage.models } }));
+  }
   if (config.workflowVersion === "fusion-v2")
     return fusionResearchStages({
       ...config,
@@ -333,6 +347,7 @@ export function decodeResearchRoute(value: unknown): ResearchRoute {
       "task-override",
       "stage-role",
       "project-default",
+      "role-override",
       "application-default",
       "session-current",
       "authorized-recovery",
@@ -360,11 +375,59 @@ export function decodeResearchRoute(value: unknown): ResearchRoute {
     ...(r.specialistId ? { specialistId: r.specialistId } : {}),
   };
 }
+export interface ResearchContextPolicy {
+  maxInputTokens: number;
+  compactAtPercent: number;
+}
+export const DEFAULT_RESEARCH_CONTEXT: Readonly<ResearchContextPolicy> = {
+  maxInputTokens: 128_000,
+  compactAtPercent: 70,
+};
+export function decodeResearchContext(raw: unknown): ResearchContextPolicy {
+  if (!raw || typeof raw !== "object") throw new Error("请填写上下文上限与压缩阈值。");
+  const { maxInputTokens, compactAtPercent } = raw as Partial<ResearchContextPolicy>;
+  if (
+    typeof maxInputTokens !== "number" ||
+    !Number.isSafeInteger(maxInputTokens) ||
+    maxInputTokens < 4096 ||
+    maxInputTokens > 2_000_000
+  )
+    throw new Error("单次输入上限需为 4096–2000000 的整数。");
+  if (
+    typeof compactAtPercent !== "number" ||
+    !Number.isInteger(compactAtPercent) ||
+    compactAtPercent < 10 ||
+    compactAtPercent > 90
+  )
+    throw new Error("自动压缩阈值需为 10–90 的整数百分比。");
+  return { maxInputTokens, compactAtPercent };
+}
+export interface ResearchRoleSetting {
+  model?: ResearchModel;
+  instructions?: string;
+}
+export function decodeRoleSetting(value: unknown, role: ResearchRole): ResearchRoleSetting {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("无效角色设置。");
+  const row = value as ResearchRoleSetting;
+  const model = decodeResearchModels({ [role]: row.model })?.[role];
+  if (
+    row.instructions !== undefined &&
+    (typeof row.instructions !== "string" || row.instructions.length > 4000)
+  )
+    throw Error("角色工作要求最多 4000 字。");
+  return {
+    ...(model ? { model } : {}),
+    ...(row.instructions?.trim() ? { instructions: row.instructions.trim() } : {}),
+  };
+}
 export interface ResearchConfig extends ResearchMethodConfig {
+  customMemberBudget?: true;
+  roleModelDefaults?: true;
   knowledgeDir: string;
   materialsDir?: string;
   scope?: ResearchRunScope;
   memberTokenBudget?: number;
+  contextPolicy?: ResearchContextPolicy;
   models?: Partial<Record<ResearchRole, ResearchModel>>;
   stages?: ResearchStage[];
 }
@@ -381,6 +444,33 @@ export interface ResearchMember {
   thinkingLevel?: ResearchThinkingLevel;
 }
 export interface ResearchArtifact {
+  /** The host checked the reader's copy at publication. Older audit revisions used the same full-paper contract. */
+  readerManuscript?: true;
+  /** B read the manuscript before its publishing author had registered any claims. */
+  awaitingClaimRegistration?: true;
+  exemplar?: {
+    sourceId: string;
+    sourceSha256: string;
+    locatorId: string;
+    readId: string;
+    start: number;
+    end: number;
+    excerpt: string;
+    location: string;
+    reason: string;
+  };
+  writingTrial?: {
+    exemplarId: string;
+    readId: string;
+    outline: string;
+    interpretation: string;
+    basis: string;
+    paragraph: string;
+  };
+  trialReview?: { artifactId: string; paragraphSha256: string; readId: string; assessment: string };
+  questions?: import("./teaching-inquiry").TeachingQuestion[];
+  questionResults?: import("./teaching-inquiry").QuestionResult[];
+  toolHandoff?: import("./teaching-inquiry").ToolHandoff;
   id: string;
   role: ResearchRole;
   kind: ResearchArtifactKind;
@@ -447,13 +537,33 @@ export interface ResearchKnowledgePacket {
   at: string;
   records: Record<string, unknown>[];
 }
+export interface ResearchAttachmentRef {
+  id: string;
+  name: string;
+  path: string;
+  device: string;
+  inode: string;
+  memberSessionId?: string;
+}
 export interface ResearchProject
   extends ResearchMethodConfig, ResearchAnalysisReuseRecords, ResearchSourcePageRecords {
   id: string;
+  teachingWorkflow?: 1;
+  methodCandidates?: TeachingMethodCandidate[];
+  learnedMethods?: {
+    entry: PublishedTeachingMethod;
+    revision: number;
+    taskId: string;
+    attemptId: string;
+    at: string;
+    rationale: string;
+  }[];
   m3?: ResearchM3Project;
   root: SessionRef;
   workspacePath: string;
   objective: string;
+  attachmentRefs?: ResearchAttachmentRef[];
+  roleSettings?: Partial<Record<ResearchRole, ResearchRoleSetting>>;
   /** Immutable source contexts, not confirmed decision conditions. */
   inputHistory?: ResearchUserInputContext[];
   revision: number;
@@ -465,6 +575,7 @@ export interface ResearchProject
   stages?: ResearchStage[];
   scope?: ResearchRunScope;
   memberTokenBudget?: number;
+  contextPolicy?: ResearchContextPolicy;
   currentStage?: ResearchStageId;
   materialsDir?: string;
   evidence?: ResearchEvidence;
@@ -507,6 +618,12 @@ export interface ResearchProject
   languageDispositions?: ResearchLanguageDisposition[];
   archives?: ResearchArchiveReceipt[];
   archiveOrigin?: ResearchArchiveReceipt;
+  classroomTrials?: (ClassroomTrial & { at: string })[];
+  teachingDeliveries?: {
+    manuscriptId: string;
+    reviewId: string;
+    files: NonNullable<ResearchProject["finalPaper"]>;
+  }[];
   reviewPapers?: {
     manuscriptId: string;
     revision: number;
@@ -524,6 +641,7 @@ export interface ResearchProject
   error?: string;
 }
 export interface ResearchGroupsState {
+  methodCatalogWarning?: string;
   version: 1;
   config: ResearchConfig;
   projects: ResearchProject[];
@@ -531,6 +649,13 @@ export interface ResearchGroupsState {
   m3?: ResearchM3Application;
 }
 export type ResearchGroupAction =
+  | { kind: "record-classroom-trial"; target: SessionRef; input: ClassroomTrial }
+  | { kind: "decide-teaching-method"; target: SessionRef; input: MethodSelection }
+  | {
+      kind: "nominate-teaching-method";
+      target: SessionRef;
+      input: { artifactId: string; key: string; anchor: string; method: ShareableTeachingMethod };
+    }
   | { kind: "discussion"; target: SessionRef; input: ResearchDiscussionInput }
   | { kind: "export-archive"; target: SessionRef; input: ResearchArchiveSelection }
   | { kind: "import-archive"; target: SessionRef; input: { directory: string } }
@@ -559,7 +684,14 @@ export type ResearchGroupAction =
       declaration: MaterialAdoptionDeclaration;
       expectedImpactToken?: string;
     }
+  | {
+      kind: "set-role-setting";
+      target: SessionRef;
+      role: ResearchRole;
+      setting: ResearchRoleSetting;
+    }
   | { kind: "configure"; config: ResearchConfig; target?: SessionRef }
+  | { kind: "import-chat-attachment"; target: SessionRef; attachmentId: string }
   | { kind: "pause" | "resume" | "import-materials" | "inspect-materials"; target: SessionRef }
   | { kind: "reconsider"; target: SessionRef; conditions: string };
 
@@ -576,8 +708,27 @@ export function researchProjectFor(
 
 export function decodeResearchAction(raw: unknown): ResearchGroupAction {
   const a = raw as ResearchGroupAction;
+  if (a?.kind === "set-role-setting") {
+    if (
+      !RESEARCH_ROLES.includes(a.role) ||
+      typeof a.target?.workspaceId !== "string" ||
+      !a.target.workspaceId ||
+      typeof a.target.sessionId !== "string" ||
+      !a.target.sessionId
+    )
+      throw Error("无效课题或成员。");
+    return {
+      kind: a.kind,
+      role: a.role,
+      target: { workspaceId: a.target.workspaceId, sessionId: a.target.sessionId },
+      setting: decodeRoleSetting(a.setting, a.role),
+    };
+  }
   if (!a || typeof a !== "object") throw new Error("无效课题组操作。");
   if (
+    a.kind === "record-classroom-trial" ||
+    a.kind === "decide-teaching-method" ||
+    a.kind === "nominate-teaching-method" ||
     a.kind === "discussion" ||
     a.kind === "export-archive" ||
     a.kind === "import-archive" ||
@@ -613,6 +764,29 @@ export function decodeResearchAction(raw: unknown): ResearchGroupAction {
     )
       throw new Error("无效课题组目标。");
     const target = { workspaceId: a.target.workspaceId, sessionId: a.target.sessionId };
+    if (a.kind === "record-classroom-trial")
+      return { kind: a.kind, target, input: decodeClassroomTrial(a.input) };
+    if (a.kind === "decide-teaching-method")
+      return { kind: a.kind, target, input: decodeMethodSelection(a.input) };
+    if (a.kind === "nominate-teaching-method") {
+      if (
+        !a.input ||
+        typeof a.input.artifactId !== "string" ||
+        typeof a.input.key !== "string" ||
+        typeof a.input.anchor !== "string"
+      )
+        throw Error("候选方法缺少来源。");
+      return {
+        kind: a.kind,
+        target,
+        input: {
+          artifactId: a.input.artifactId,
+          key: a.input.key,
+          anchor: a.input.anchor,
+          method: decodeShareableMethod(a.input.method),
+        },
+      };
+    }
     if (a.kind === "export-archive")
       return { kind: a.kind, target, input: decodeArchiveSelection(a.input) };
     if (a.kind === "import-archive") {
@@ -720,10 +894,12 @@ export function decodeResearchAction(raw: unknown): ResearchGroupAction {
   if (a.kind === "configure") {
     if (
       typeof a.config?.knowledgeDir !== "string" ||
-      !a.config.knowledgeDir.trim() ||
+      (!a.config.knowledgeDir.trim() && (!a.config.roleModelDefaults || !!a.target)) ||
       a.config.knowledgeDir.length > 4096
     )
       throw new Error("请填写本地课程知识库目录。");
+    if (a.config.roleModelDefaults !== undefined && a.config.roleModelDefaults !== true)
+      throw new Error("角色默认配置格式无效。");
     const models = decodeResearchModels(a.config.models);
     if (
       a.config.memberTokenBudget !== undefined &&
@@ -751,11 +927,18 @@ export function decodeResearchAction(raw: unknown): ResearchGroupAction {
       kind: a.kind,
       config: {
         ...decodeResearchMethodConfig(a.config),
+        ...(a.config.contextPolicy !== undefined
+          ? { contextPolicy: decodeResearchContext(a.config.contextPolicy) }
+          : {}),
         knowledgeDir: a.config.knowledgeDir.trim(),
+        ...(a.config.roleModelDefaults ? { roleModelDefaults: true as const } : {}),
         models,
         ...(a.config.scope ? { scope: a.config.scope } : {}),
         ...(a.config.memberTokenBudget !== undefined
-          ? { memberTokenBudget: a.config.memberTokenBudget }
+          ? {
+              memberTokenBudget: a.config.memberTokenBudget,
+              ...(a.config.customMemberBudget ? { customMemberBudget: true as const } : {}),
+            }
           : {}),
         ...(a.config.materialsDir !== undefined
           ? { materialsDir: a.config.materialsDir.trim() }
@@ -774,12 +957,22 @@ export function decodeResearchAction(raw: unknown): ResearchGroupAction {
       a.kind === "resume" ||
       a.kind === "reconsider" ||
       a.kind === "inspect-materials" ||
+      a.kind === "import-chat-attachment" ||
       a.kind === "import-materials") &&
     typeof a.target?.workspaceId === "string" &&
     a.target.workspaceId &&
     typeof a.target.sessionId === "string" &&
     a.target.sessionId
   ) {
+    if (a.kind === "import-chat-attachment") {
+      if (typeof a.attachmentId !== "string" || !/^[a-f0-9-]{36}$/.test(a.attachmentId))
+        throw Error("无效附件标识。");
+      return {
+        kind: a.kind,
+        target: { workspaceId: a.target.workspaceId, sessionId: a.target.sessionId },
+        attachmentId: a.attachmentId,
+      };
+    }
     if (a.kind === "reconsider") {
       if (
         typeof a.conditions !== "string" ||

@@ -37,17 +37,23 @@ export type ResearchClaimEvidenceRequest =
       requiredDepth: ResearchClaimDepth;
       relation: "support" | "counterevidence";
     }
-  | { kind: "result"; runId: string; path: string[] };
+  | { kind: "result"; runId: string; path: string[] }
+  | { kind: "path-record"; recordId: string };
 export type ResearchClaimEvidence =
   | (Extract<ResearchClaimEvidenceRequest, { kind: "source" }> & {
       sourceSha256: string;
       bodySha256: string;
       exactText: string;
     })
-  | (Extract<ResearchClaimEvidenceRequest, { kind: "result" }> & { runSha256: string });
+  | (Extract<ResearchClaimEvidenceRequest, { kind: "result" }> & { runSha256: string })
+  | (Extract<ResearchClaimEvidenceRequest, { kind: "path-record" }> & {
+      recordSha256: string;
+      sourcePins: { id: string; sha256: string }[];
+    });
 /** Model input contains references only: no body hashes, read receipts or reviewer identities. */
 export interface ResearchClaimRequest {
   id: string;
+  supersedesId?: string;
   artifactId: string;
   start: number;
   end: number;
@@ -105,7 +111,7 @@ function record(value: unknown, keys: string[]): Record<string, unknown> {
     ![Object.prototype, null].includes(Object.getPrototypeOf(value) as object | null) ||
     Reflect.ownKeys(value).some((key) => typeof key !== "string" || !keys.includes(key))
   )
-    throw new Error("主张记录含未知或越权字段。");
+    throw new Error(`主张记录含未知或越权字段。本对象可用字段为 ${keys.join("、")}。`);
   return value as Record<string, unknown>;
 }
 function span(row: Record<string, unknown>) {
@@ -154,7 +160,9 @@ function evidence(
           "relation",
           ...(saved ? ["sourceSha256", "bodySha256", "exactText"] : []),
         ]
-      : ["kind", "runId", "path", ...(saved ? ["runSha256"] : [])];
+      : kind === "path-record"
+        ? ["kind", "recordId", ...(saved ? ["recordSha256", "sourcePins"] : [])]
+        : ["kind", "runId", "path", ...(saved ? ["runSha256"] : [])];
   const row = record(value, keys);
   if (kind === "source") {
     span(row);
@@ -170,6 +178,21 @@ function evidence(
           row.exactText.length > 100_000))
     )
       throw new Error("来源主张依赖无效。");
+  } else if (kind === "path-record") {
+    if (!text(row.recordId)) throw new Error("子问题分析记录无效。");
+    if (saved) {
+      if (
+        !hash(row.recordSha256) ||
+        !Array.isArray(row.sourcePins) ||
+        !row.sourcePins.length ||
+        row.sourcePins.length > 40
+      )
+        throw new Error("子问题分析记录缺少固定版本与来源。");
+      for (const pin of row.sourcePins) {
+        const source = record(pin, ["id", "sha256"]);
+        if (!text(source.id) || !hash(source.sha256)) throw new Error("子问题所用原文版本无效。");
+      }
+    }
   } else if (kind === "result") {
     if (!text(row.runId) || (saved && !hash(row.runSha256))) throw new Error("计算主张依赖无效。");
     decodeResearchClaimPath(row.path);
@@ -179,6 +202,7 @@ function evidence(
 function claim(value: unknown, saved: boolean): ResearchClaimRequest | ResearchClaim {
   const row = record(value, [
     "id",
+    "supersedesId",
     "artifactId",
     "start",
     "end",
@@ -189,6 +213,7 @@ function claim(value: unknown, saved: boolean): ResearchClaimRequest | ResearchC
   span(row);
   if (
     !text(row.id) ||
+    (row.supersedesId !== undefined && (!text(row.supersedesId) || row.supersedesId === row.id)) ||
     !text(row.artifactId) ||
     !["source-fact", "research-result", "inference", "method"].includes(String(row.category)) ||
     !Array.isArray(row.evidence) ||
@@ -309,6 +334,25 @@ export function decodeResearchClaims(value: unknown): ResearchClaims {
     new Set(reviews.map((r) => r.id)).size !== reviews.length
   )
     throw new Error("不可变主张或审阅身份重复。");
+  const preceding = new Map<string, ResearchClaim>();
+  const replaced = new Set<string>();
+  for (const item of claims) {
+    if (item.supersedesId) {
+      const old = preceding.get(item.supersedesId);
+      if (
+        !old ||
+        replaced.has(old.id) ||
+        old.artifactId !== item.artifactId ||
+        old.bodySha256 !== item.bodySha256 ||
+        old.category !== item.category ||
+        item.start < old.start ||
+        item.end > old.end
+      )
+        throw new Error("更正须对应同稿、同类、同一处或收窄的既有主张；旧登记及意见保留。");
+      replaced.add(old.id);
+    }
+    preceding.set(item.id, item);
+  }
   for (let i = 0; i < reviews.length; i++) {
     const review = reviews[i]!;
     if (

@@ -1,3 +1,4 @@
+import { setResearchMemberBudget } from "../helpers/research-member-budget";
 import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -11,7 +12,7 @@ import { FUSION_STAGE_IDS } from "../../contracts/research-method";
 import { ANALYSIS_ARCHIVE_FILES } from "../../contracts/research-analysis-reuse";
 import { isCurrentResearchAnalysis } from "../../electron/research-group/paper-pipeline";
 import { hasCurrentAnalysisReviewContext } from "../../electron/research-group/analysis-result-reuse";
-import { getDesktopState, openNewThread } from "../helpers/electron-app";
+import { getDesktopState } from "../helpers/electron-app";
 import { REGISTRY_CSV, REGISTRY_PLAN_IDS } from "../helpers/research-analysis-registry-provider";
 import { setupResearchAnalysisReuseFixture } from "../helpers/research-analysis-reuse-provider";
 
@@ -51,8 +52,7 @@ test("a local plan change reuses four existing results, computes only two new ru
     await harness.electronApp.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setSize(1480, 1000),
     );
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
-    await openNewThread(page);
+    await page.getByRole("button", { name: "新建研究课题", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "配置课题组阶段与模型", exact: true });
     await editor.getByLabel("课程知识库目录", { exact: true }).fill(fixture.kb);
     await editor.getByLabel("研究材料目录", { exact: true }).fill("");
@@ -60,7 +60,7 @@ test("a local plan change reuses four existing results, computes only two new ru
     await editor.getByLabel("研究入口", { exact: true }).selectOption("materials");
     await editor.getByLabel("本轮研究目标", { exact: true }).selectOption("paper");
     await editor.getByLabel("研究路径", { exact: true }).selectOption("quantitative");
-    await editor.getByLabel("成员 Token 上限", { exact: true }).fill("500000");
+    await setResearchMemberBudget(editor, "500000");
     for (let index = 0; index < FUSION_STAGE_IDS.length; index++)
       for (const role of RESEARCH_ROLES) {
         await editor
@@ -465,7 +465,6 @@ test("a local plan change reuses four existing results, computes only two new ru
     captureNativeDiagnostics();
     page = await harness.firstWindow();
     await expect.poll(async () => (await current()).status).toBe("needs-decision");
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
     await page
       .locator(`.research-project[data-project-id="${completed.id}"] .research-project__name`)
       .click();

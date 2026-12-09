@@ -181,6 +181,7 @@ async function readImageAttachmentFromFile(file: File): Promise<ComposerImageAtt
     id: crypto.randomUUID(),
     kind: "image",
     name: file.name || "pasted-image.png",
+    fsPath: resolveFilePath(file as FileWithPath) ?? undefined,
     mimeType: inferImageMimeType(file) ?? "image/png",
     data,
   };

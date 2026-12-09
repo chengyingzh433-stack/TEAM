@@ -148,7 +148,7 @@ export default function Page() {
         <section className="hero">
           <div className="container">
             <a className="hero__badge" href={RELEASES_URL}>
-              TEAM 1.1.0-beta.2 · macOS preview
+              TEAM 1.1.0-beta.3 · macOS preview
               <span aria-hidden="true">→</span>
             </a>
             <h1>A workspace for research assistance</h1>

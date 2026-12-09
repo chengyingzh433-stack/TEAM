@@ -1,3 +1,21 @@
+import {
+  acceptedTeachingDraft,
+  decodeToolHandoff,
+  paperPracticeRequired,
+  teachingQuestions,
+  teachingPassageEvidence,
+  type ClassroomTrial,
+} from "../../contracts/teaching-inquiry";
+import { nominateTeachingMethod, decideTeachingMethod } from "./method-packages";
+import {
+  publishedTeachingMethods,
+  searchTeachingMethods,
+} from "../../contracts/teaching-method-library";
+import { researchM3Owner } from "./m3-owner";
+import { writingPracticePublication } from "./writing-practice";
+import { teachingPublication } from "./teaching-inquiry";
+import { describeChatAttachments, readChatAttachment } from "./chat-attachments";
+import { roleModelTemplate } from "../../contracts/research-role-models";
 import { appendResearchDiscussion } from "./research-discussion";
 import {
   decodeResearchDiscussionInput,
@@ -67,7 +85,10 @@ import {
   validateResearchDecisionReuse,
   type ResearchTaskReuseDecisionInput,
 } from "../../contracts/research-decision-reuse";
-import { ensureFusionReviewDecision } from "./fusion-review-decision";
+import {
+  awaitingTeachingClaimRegistration,
+  ensureFusionReviewDecision,
+} from "./fusion-review-decision";
 import { previewResearchMaterialChange, planResearchMaterialChange } from "./material-change";
 import type {
   ResearchMaterialChangeRequest,
@@ -99,6 +120,7 @@ import {
   fusionDeliveryBlockReason,
   prepareFusionDelivery,
   publishFusionArtifact,
+  restoreStageReviewOwnership,
   retryFusionFailures,
   resumeCancelledFusionTasks,
   reconcileUnstartedFusionEntry,
@@ -213,8 +235,10 @@ import {
   type ResearchGroupsState,
   type ResearchMember,
   type ResearchModel,
+  type ResearchAttachmentRef,
   type ResearchProject,
   type ResearchRole,
+  type ResearchRoleSetting,
   type ResearchRoute,
   type ResearchStageId,
 } from "../../contracts/research-group";
@@ -280,6 +304,15 @@ const latest = (p: ResearchProject, kind: ResearchArtifactKind) =>
   p.artifacts.filter((a) => a.revision === p.revision && a.kind === kind).at(-1);
 
 /** Coordinates native sessions through artifacts; has no model loop or Electron dependency. */
+function withRoleInstructions(project: ResearchProject, role: ResearchRole, text: string) {
+  const instructions = project.roleSettings?.[role]?.instructions;
+  return instructions
+    ? text +
+        "\n\n本次任务的角色工作要求（仅本次生效，沿用既有职责、证据和权限要求）：\n" +
+        instructions
+    : text;
+}
+
 export class ResearchCoordinator {
   private state: ResearchGroupsState = {
     version: 1,
@@ -312,12 +345,34 @@ export class ResearchCoordinator {
         this.state.error =
           "主研究记录缺失或损坏，已读取备份供只读核查。备份可能早于真实派发或交付；为避免重复请求，暂停所有写入和新增派发。请保留损坏文件、会话和成果，恢复核实后的有效主记录再重启，不能把旧备份当作未执行证明。";
         for (const project of this.state.projects) project.status = "paused";
-        this.host.changed(structuredClone(this.state));
+        this.host.changed(this.snapshot());
         return;
       }
+      // Older editors saved an automatic ceiling even when the user never enabled one.
+      const template = this.state.config;
+      if (
+        !template.customMemberBudget &&
+        (template.memberTokenBudget === 8_000_000 || template.memberTokenBudget === 500_000)
+      ) {
+        delete template.memberTokenBudget;
+        await this.repository.save(this.state);
+      }
+      // Compact an unused legacy template without changing the fallback of any existing project.
+      if (
+        !this.state.config.roleModelDefaults &&
+        this.state.config.stages?.length &&
+        !this.state.projects.length &&
+        !Object.keys(this.state.m3?.defaultModels ?? {}).length
+      ) {
+        this.state.config = roleModelTemplate(this.state.config);
+        (this.state.m3 ??= {}).defaultModels = structuredClone(this.state.config.models ?? {});
+        await this.repository.save(this.state);
+      }
       for (const p of this.state.projects) {
-        if (p.fusion) p.fusion = recoverResearchTasks(p.fusion, now());
-        else {
+        if (p.fusion) {
+          p.fusion = recoverResearchTasks(p.fusion, now());
+          restoreStageReviewOwnership(p, now());
+        } else {
           for (const m of p.members)
             if (m.status === "running" && !activeLegacyExecution(this.state, p.id, m.role)) {
               const legacy = reserveLegacyExecution(
@@ -349,11 +404,16 @@ export class ResearchCoordinator {
       this.unavailable = true;
       this.state.error = String(error);
     }
-    this.host.changed(structuredClone(this.state));
+    this.host.changed(this.snapshot());
   }
 
   snapshot(): ResearchGroupsState {
-    return structuredClone(this.state);
+    return {
+      ...structuredClone(this.state),
+      ...(this.repository.methodCatalogWarning
+        ? { methodCatalogWarning: this.repository.methodCatalogWarning }
+        : {}),
+    };
   }
   async submitDiscussion(ref: SessionRef, raw: ResearchDiscussionInput): Promise<void> {
     const input = decodeResearchDiscussionInput(raw);
@@ -369,7 +429,9 @@ export class ResearchCoordinator {
     text: string,
     delivery: "steer" | "followUp" = "followUp",
     discussion?: ResearchDiscussionInput,
+    attachments: ResearchAttachmentRef[] = [],
   ): Promise<void> {
+    text = describeChatAttachments(text, attachments);
     if (!text.trim() || text.length > 20000) throw new Error("成员补充需要1–20000字。");
     if (/^\/compact(?:\s|$)/i.test(text.trim()))
       throw new Error(
@@ -402,6 +464,7 @@ export class ResearchCoordinator {
       if (!specialist && !member) throw new Error("该会话不是当前课题成员。");
       if (specialist && (specialist.revision !== p.revision || specialist.state === "exited"))
         throw new Error("专项已退出或版本过期，请建立新的专项任务。");
+      if (attachments.length) (p.attachmentRefs ??= []).push(...attachments);
       actor = member?.role;
       if (p.fusion) {
         const identity = specialist ? `specialist:${specialist.id}` : member!.role;
@@ -515,7 +578,7 @@ export class ResearchCoordinator {
         } catch (error) {
           this.unavailable = true;
           this.state.error = `研究记录保存失败，已停止新增派发。当前界面保留最后确认状态；请检查存储后重启恢复，未确认的请求不会自动重放。${String(error)}`;
-          this.host.changed(structuredClone(this.state));
+          this.host.changed(this.snapshot());
           for (const project of this.state.projects.filter((p) => p.status === "running")) {
             void this.cancelMembers(project.id).catch((cancelError) =>
               console.error("[research-group] storage-failure cancellation failed", cancelError),
@@ -524,7 +587,7 @@ export class ResearchCoordinator {
           throw error;
         }
         this.state = draft;
-        this.host.changed(structuredClone(draft));
+        this.host.changed(this.snapshot());
         return value;
       });
     this.queue = job;
@@ -607,6 +670,8 @@ export class ResearchCoordinator {
             : (m3.defaultModels ??= {});
         if (input.model) defaults[input.role] = input.model;
         else delete defaults[input.role];
+        if (input.level === "application" && state.config.roleModelDefaults)
+          state.config.models = structuredClone(defaults);
       } else if (input.operation === "task-model") {
         const task = p.fusion.tasks.find((t) => t.id === input.taskId);
         if (!task || !task.id.startsWith(`v${p.revision}:`))
@@ -710,41 +775,7 @@ export class ResearchCoordinator {
           (result.adoptions ??= []).push({ revision: p.revision, at: now(), reason: input.reason });
         ensureFusionStageTasks(p, now());
       } else if (input.operation === "add-specialist") {
-        if (p.status === "completed")
-          throw new Error("本轮已完成；开始新输入版本后再加入专项成员。");
-        if ((m3.specialists?.length ?? 0) >= 40)
-          throw new Error("本课题专项记录已达40项，请收窄任务。");
-        validateSpecialistInputs(p, input);
-        const id = randomUUID();
-        const taskId = `v${p.revision}:${p.currentStage}:specialist:${id}`;
-        const model =
-          input.model ??
-          selectResearchTaskModel(state, p, "reviewer", taskId, p.currentStage!).model ??
-          p.members.find((m) => m.role === "reviewer")?.model;
-        const member = await this.host.createMember(p.root, "reviewer", model, input.label);
-        if (
-          [
-            ...state.projects.flatMap((project) => [
-              ...project.members,
-              ...(project.m3?.specialists ?? []),
-            ]),
-          ].some((m) => key(m.ref) === key(member.ref))
-        )
-          throw new Error("专项成员必须使用新的独立会话，不能复用原成员或其他项目会话。");
-        const specialist = {
-          ...input,
-          id,
-          ref: member.ref,
-          revision: p.revision,
-          taskId,
-          stage: p.currentStage!,
-          model,
-          state: "pending" as const,
-          reads: [],
-        };
-        registerResearchSpecialistTask(p, specialist, now());
-        (m3.specialists ??= []).push(specialist);
-        if (input.model) (m3.taskModels ??= {})[taskId] = input.model;
+        await this.createSpecialist(state, p, input);
       } else {
         const specialist = m3.specialists?.find(
           (s) => s.id === input.specialistId && s.revision === p.revision,
@@ -807,6 +838,49 @@ export class ResearchCoordinator {
     this.dispatchAllReadyFusionTasks();
   }
 
+  private async createSpecialist(
+    state: ResearchGroupsState,
+    p: ResearchProject,
+    input: Extract<ResearchM3Action, { operation: "add-specialist" }>,
+    commissionedFor?: string,
+  ) {
+    const m3 = (p.m3 ??= {});
+    if (p.status === "completed") throw new Error("本轮已完成；开始新输入版本后再加入专项成员。");
+    if (!commissionedFor && (m3.specialists?.filter((s) => !s.commissionedFor).length ?? 0) >= 40)
+      throw new Error("本课题专项记录已达40项，请收窄任务。");
+    validateSpecialistInputs(p, input);
+    const id = randomUUID();
+    const taskId = `v${p.revision}:${p.currentStage}:specialist:${id}`;
+    const model =
+      input.model ??
+      selectResearchTaskModel(state, p, "reviewer", taskId, p.currentStage!, false).model ??
+      p.members.find((m) => m.role === "reviewer")?.model;
+    const member = await this.host.createMember(p.root, "reviewer", model, input.label);
+    if (
+      [
+        ...state.projects.flatMap((project) => [
+          ...project.members,
+          ...(project.m3?.specialists ?? []),
+        ]),
+      ].some((m) => key(m.ref) === key(member.ref))
+    )
+      throw new Error("专项成员必须使用新的独立会话，不能复用原成员或其他项目会话。");
+    const specialist = {
+      ...input,
+      ...(commissionedFor ? { commissionedFor } : {}),
+      id,
+      ref: member.ref,
+      revision: p.revision,
+      taskId,
+      stage: p.currentStage!,
+      model,
+      state: "pending" as const,
+      reads: [],
+    };
+    registerResearchSpecialistTask(p, specialist, now());
+    (m3.specialists ??= []).push(specialist);
+    if (input.model) (m3.taskModels ??= {})[taskId] = input.model;
+  }
   private deliverSpecialist(projectId: string, specialistId: string): void {
     const initial = this.state.projects.find((p) => p.id === projectId);
     const s = initial?.m3?.specialists?.find((s) => s.id === specialistId);
@@ -1097,8 +1171,66 @@ export class ResearchCoordinator {
       return structuredClone(created.root);
     }, true);
   }
+  async recordClassroomTrial(ref: SessionRef, input: ClassroomTrial): Promise<void> {
+    await this.mutate((s) => {
+      const p = researchProjectFor(s, ref);
+      const draft = p && acceptedTeachingDraft(p, "design");
+      if (!p || !draft?.toolHandoff || draft.id !== input.manuscriptId)
+        throw Error("请选择本版已经审阅的工具。");
+      const trials = (p.classroomTrials ??= []);
+      if (
+        !trials.some(
+          (t) =>
+            t.manuscriptId === draft.id &&
+            t.setting === input.setting &&
+            t.observation === input.observation,
+        )
+      )
+        trials.push({ ...input, at: now() });
+    }, true);
+  }
+  async teachingMethodAction(
+    action: Extract<
+      import("../../contracts/research-group").ResearchGroupAction,
+      { kind: "decide-teaching-method" | "nominate-teaching-method" }
+    >,
+  ): Promise<void> {
+    await this.mutate((s) => {
+      const p = researchProjectFor(s, action.target);
+      if (!p?.teachingWorkflow) throw Error("未找到教学研究课题。");
+      if (action.kind === "decide-teaching-method")
+        return decideTeachingMethod(p, action.input, now());
+      const { artifactId, ...proposal } = action.input;
+      const draft = p.artifacts.find((a) => a.id === artifactId);
+      const review = p.artifacts
+        .filter(
+          (a) => a.kind === "stage-review" && a.verdict === "accept" && a.refs.includes(artifactId),
+        )
+        .at(-1);
+      if (!draft || !review) throw Error("请先选择已复核的成果。");
+      nominateTeachingMethod(p, draft, review, {
+        ...proposal,
+        key: proposal.key || researchHash(proposal.method.title).slice(0, 40),
+      });
+    }, true);
+  }
+  async setRoleSetting(
+    target: SessionRef,
+    role: ResearchRole,
+    setting: ResearchRoleSetting,
+  ): Promise<void> {
+    await this.mutate((state) => {
+      const p = researchProjectFor(state, target);
+      if (!p) throw Error("课题不存在。");
+      const settings = (p.roleSettings ??= {});
+      if (setting.model || setting.instructions) settings[role] = structuredClone(setting);
+      else delete settings[role];
+      this.event(p, { type: "configuration", role, detail: "已更新该成员的后续任务设置。" });
+    });
+  }
   async configure(config: ResearchConfig, target?: SessionRef): Promise<void> {
-    await ResearchKnowledge.open(config.knowledgeDir);
+    if (target || !config.roleModelDefaults || config.knowledgeDir.trim())
+      await ResearchKnowledge.open(config.knowledgeDir);
     await this.mutate((s) => {
       if (target) {
         const p = researchProjectFor(s, target);
@@ -1108,7 +1240,9 @@ export class ResearchCoordinator {
           p.members.some((m) => m.status === "running" || this.sending.has(key(m.ref)))
         )
           throw new Error("请先暂停全组，再修改当前课题的阶段配置。");
-        p.stages = researchStages(config);
+        p.stages = researchStages(config.roleModelDefaults ? { ...config, models: {} } : config);
+        if (config.roleModelDefaults)
+          (p.m3 ??= {}).defaultModels = structuredClone(config.models ?? {});
         if (p.workflowVersion === "fusion-v2") {
           p.entry = config.entry ?? p.entry;
           p.goal = config.goal ?? p.goal;
@@ -1117,16 +1251,22 @@ export class ResearchCoordinator {
         }
         p.scope = config.scope ?? p.scope ?? "proposal";
         if (config.materialsDir !== undefined) p.materialsDir = config.materialsDir;
-        p.memberTokenBudget =
-          config.memberTokenBudget ??
-          p.memberTokenBudget ??
-          (p.scope === "paper" ? 8_000_000 : 500_000);
+        if (config.contextPolicy) p.contextPolicy = config.contextPolicy;
+        p.memberTokenBudget = config.memberTokenBudget;
         this.event(p, {
           type: "configuration",
           detail: "更新当前课题的后续阶段配置；已有成果和实际模型记录保留。",
         });
       }
-      if (!target) s.config = config;
+      if (!target) {
+        s.config = {
+          ...config,
+          customMemberBudget: config.memberTokenBudget === undefined ? undefined : true,
+          contextPolicy: config.contextPolicy ?? s.config.contextPolicy,
+        };
+        if (config.roleModelDefaults)
+          (s.m3 ??= {}).defaultModels = structuredClone(config.models ?? {});
+      }
     });
   }
 
@@ -1135,13 +1275,27 @@ export class ResearchCoordinator {
     workspacePath: string,
     objective: string,
     source: "explicit-submit" | "existing-migration" = "explicit-submit",
+    attachments: ResearchAttachmentRef[] = [],
   ): Promise<void> {
+    const filesOnly = attachments.length > 0 && !objective.trim();
+    if (filesOnly) objective = "已登记附件，待补充研究任务。";
     if (!objective.trim() || objective.length > 32_000)
       throw new Error("请提供 1–32000 字的研究问题与现实条件。");
     // Preserve the owner's ordering, including a currently exporting accepted
     // manuscript, before inspecting whether a new input can be admitted.
     await this.queue.catch(() => undefined);
     const existing = this.projectFor(root);
+    if (existing && filesOnly) {
+      await this.mutate((s) => {
+        const p = researchProjectFor(s, root)!;
+        (p.attachmentRefs ??= []).push(...attachments);
+        this.event(p, {
+          type: "message",
+          detail: "已收到附件地址：" + attachments.map((r) => r.path).join("、"),
+        });
+      });
+      return;
+    }
     if (existing?.status === "running")
       throw new Error("课题组正在运行。请先暂停并检查成果，再开启新一轮。");
     if (existing?.members.some((member) => this.sending.has(key(member.ref))))
@@ -1166,7 +1320,7 @@ export class ResearchCoordinator {
     if (preparedMigration) await kb.assertPinned(existing!.knowledge);
     const evidence =
       preparedMigration && existing!.evidence
-        ? existing!.evidence
+        ? undefined
         : await openResearchEvidence(
             existing?.materialsDir ??
               existing?.evidence?.directory ??
@@ -1180,9 +1334,17 @@ export class ResearchCoordinator {
         throw new Error("成员仍在停止，请稍后再开始。");
       if (!p) {
         const members: ResearchMember[] = [];
-        const stages = researchStages(configured);
+        const stages = researchStages(
+          configured.roleModelDefaults ? { ...configured, models: {} } : configured,
+        );
         for (const role of RESEARCH_ROLES)
-          members.push(await this.host.createMember(root, role, stages[0]!.models[role]));
+          members.push(
+            await this.host.createMember(
+              root,
+              role,
+              stages[0]!.models[role] ?? s.m3?.defaultModels?.[role],
+            ),
+          );
         p = {
           id: randomUUID(),
           root,
@@ -1208,25 +1370,38 @@ export class ResearchCoordinator {
             : {}),
           scope: configured.scope ?? "paper",
           materialsDir: configured.materialsDir ?? "",
-          memberTokenBudget:
-            configured.memberTokenBudget ??
-            ((configured.scope ?? "paper") === "paper" ? 8_000_000 : 500_000),
+          contextPolicy: configured.contextPolicy,
+          memberTokenBudget: configured.memberTokenBudget,
           artifacts: [],
           packets: [],
           events: [],
         };
         s.projects.push(p);
       }
+      if (attachments.length) (p.attachmentRefs ??= []).push(...attachments);
       p.scope ??= "proposal";
       p.stages ??= researchStages(configured);
       if (p.evidence)
         (p.evidenceHistory ??= []).push({
           revision: p.revision,
-          evidence: p.evidence,
+          evidence: structuredClone(p.evidence),
         });
-      // A prepared migration may already have actually imported/adopted working copies.
-      // Preserve those registrations; its legacy snapshot is never a source of new evidence.
-      p.evidence = p.legacyMigration && p.revision === 0 && p.evidence ? p.evidence : evidence;
+      // A directory manifest has no entries for working copies adopted through the UI.
+      // Carry only currently adopted copies into the refreshed manifest, never withdrawn history.
+      if (evidence) {
+        const adoptedSources = p.evidence?.sources.filter((s) => s.materialImportId) ?? [];
+        const adoptedDatasets = p.evidence?.datasets.filter((d) => d.materialImportId) ?? [];
+        if (
+          adoptedSources.some((s) => evidence.sources.some((entry) => entry.id === s.id)) ||
+          adoptedDatasets.some((d) => evidence.datasets.some((entry) => entry.id === d.id))
+        )
+          throw new Error("材料目录中的标识与已采用材料冲突，请核对目录后再开始新任务。");
+        p.evidence = {
+          ...evidence,
+          sources: [...evidence.sources, ...adoptedSources],
+          datasets: [...evidence.datasets, ...adoptedDatasets],
+        };
+      }
       p.analyses ??= [];
       p.currentStage = p.workflowVersion === "fusion-v2" ? researchEntryStage(p) : "question";
       if (p.finalPaper)
@@ -1249,6 +1424,7 @@ export class ResearchCoordinator {
       if (nextObjective.length > 64_000)
         throw new Error("本课题累计输入超过 64000 字，请先整理目标与条件后新建课题。");
       p.revision += 1;
+      if (p.workflowVersion === "fusion-v2") p.teachingWorkflow = 1;
       if (p.m3) {
         p.m3.queued = [];
         p.m3.specialists?.forEach((s) => {
@@ -1274,7 +1450,7 @@ export class ResearchCoordinator {
             : { kind: "explicit-submit", actionRef: `user-input:${inputId}` },
       });
       p.knowledge = kb.pin;
-      p.status = "running";
+      p.status = filesOnly ? "paused" : "running";
       if (
         p.workflowVersion === "fusion-v2" &&
         ["materials", "manuscript", "task"].includes(p.entry ?? "")
@@ -1292,14 +1468,16 @@ export class ResearchCoordinator {
       });
       this.event(p, {
         type: "message",
-        detail:
-          p.status === "paused"
+        detail: filesOnly
+          ? "已收到附件地址，等待具体研究任务。"
+          : p.status === "paused"
             ? `输入版本 ${p.revision} 已建立；材料清点列出待补条件，尚未派发模型请求。`
             : `开启输入版本 ${p.revision}；独立会话按任务派发。`,
       });
       return p;
     });
     this.knowledge.set(project.id, kb);
+    if (filesOnly) return;
     for (const member of project.members)
       this.deliver(project.id, member.role, memberPrompt(project, member.role));
   }
@@ -1356,7 +1534,8 @@ export class ResearchCoordinator {
           state.m3.legacyQueue = state.m3.legacyQueue.filter((q) => !queued.includes(q));
         return { text: dispatchText, expectedRunningRunId: runtime.runId };
       }
-      const reason = legacyExecutionAdmission(state, current, role, dispatchText);
+      const nextText = withRoleInstructions(current, role, dispatchText);
+      const reason = legacyExecutionAdmission(state, current, role, nextText);
       if (reason) {
         if (fromLegacyQueue)
           queued.forEach((q) => {
@@ -1366,12 +1545,13 @@ export class ResearchCoordinator {
         blocked = true;
         return undefined;
       }
-      const call = reserveLegacyExecution(state, current, role, dispatchText, now());
+      const call = reserveLegacyExecution(state, current, role, nextText, now());
+      sentText = nextText;
       call.state = "running";
       callId = call.id;
       if (state.m3?.legacyQueue)
         state.m3.legacyQueue = state.m3.legacyQueue.filter((q) => !queued.includes(q));
-      return { text: dispatchText };
+      return { text: nextText };
     }, true)
       .then(async (admission) => {
         if (admission)
@@ -1439,6 +1619,8 @@ export class ResearchCoordinator {
           const targetTaskId = taskId ?? fusionTaskId(p, role);
           const inputs = pendingResearchMemberInputs(p, targetTaskId);
           dispatchText = researchPromptWithMemberInputs(p, targetTaskId, text);
+          if (!activeFusionAttempt(p, role))
+            dispatchText = withRoleInstructions(p, role, dispatchText);
           const admission = researchExecutionAdmission(s, p, targetTaskId, dispatchText);
           if (admission) {
             queueResearchExecution(p, targetTaskId, admission, now());
@@ -1972,12 +2154,16 @@ export class ResearchCoordinator {
     });
   }
 
-  async importMaterials(ref: SessionRef, paths: string[]): Promise<void> {
+  async importMaterials(ref: SessionRef, paths: string[], attachmentId?: string): Promise<void> {
     const project = this.projectFor(ref);
     if (!project) throw new Error("请先创建课题，再导入材料。");
+    const attachment = project.attachmentRefs?.find((r) => r.id === attachmentId);
+    if (attachmentId && !attachment) throw Error("课题中找不到此附件。");
     const results = await importResearchMaterials(
       join(project.workspacePath, ".lancer", "research-groups", project.id, "materials"),
-      paths.map((file) => ({ file })),
+      attachment
+        ? [{ file: attachment.path, identity: attachment }]
+        : paths.map((file) => ({ file })),
     );
     await this.mutate((s) => {
       const current = researchProjectFor(s, ref)!;
@@ -2076,8 +2262,7 @@ export class ResearchCoordinator {
       if (current.revision > 0) ensureFusionStageTasks(current, now());
       const needsFit =
         prepared.dataset &&
-        current.workflowVersion === "fusion-v2" &&
-        ["design", "analysis", "writing", "audit"].includes(current.currentStage ?? "") &&
+        currentImpact.requiresDesignReview &&
         current.analysisPlan?.datasetId !== prepared.dataset.id;
       if (needsFit && current.fusion) {
         if (current.finalPaper) {
@@ -2764,6 +2949,27 @@ export class ResearchCoordinator {
       return specialist
         ? { scope: "research-specialist", specialistId: specialist.id }
         : { scope: "research-group" };
+    if (input.operation === "attachment-read") {
+      const member = stored.members.find((m) => key(m.ref) === key(ref));
+      const attachment = stored.attachmentRefs?.find(
+        (item) =>
+          item.id === input.attachmentId &&
+          (item.memberSessionId === ref.sessionId || (!item.memberSessionId && member)),
+      );
+      if (
+        !attachment ||
+        stored.status !== "running" ||
+        (!member &&
+          !(
+            specialist?.initialOpinion &&
+            specialist.discussionOpenedAt &&
+            specialist.revision === stored.revision &&
+            specialist.state !== "exited"
+          ))
+      )
+        throw Error("当前成员无权读取此附件，或课题尚未运行。");
+      return readChatAttachment(attachment, input.offset);
+    }
     if (specialist) {
       const result = await this.mutate(async (state) => {
         const p = researchProjectFor(state, ref)!;
@@ -2881,8 +3087,38 @@ export class ResearchCoordinator {
       const navigation = p.fusion
         ? researchNavigationStatus(p, role)
         : { methodPackageUses: p.methodPackageUses };
+      const brief = p.teachingWorkflow && input.fullHistory !== true && p.fusion;
       return {
         ...navigation,
+        ...(brief
+          ? {
+              tasks: brief.tasks
+                .filter((t) => t.id.startsWith(`v${p.revision}:`))
+                .map(({ id, stage, role, state, inputVersion, currentArtifactId, blockers }) => ({
+                  id,
+                  stage,
+                  role,
+                  state,
+                  inputVersion,
+                  currentArtifactId,
+                  blockers,
+                })),
+              attempts: brief.attempts
+                .filter((a) => ["prepared", "running", "unknown", "failed"].includes(a.state))
+                .map(({ id, taskId, taskVersion, state }) => ({ id, taskId, taskVersion, state })),
+            }
+          : {}),
+        specialists: p.m3?.specialists
+          ?.filter((sp) => sp.revision === p.revision)
+          .map((sp) => ({
+            id: sp.id,
+            kind: sp.kind,
+            artifactId: sp.commissionedFor,
+            state: sp.state,
+          })),
+        attachments: p.attachmentRefs
+          ?.filter((item) => !item.memberSessionId || item.memberSessionId === ref.sessionId)
+          .map(({ id, name, path }) => ({ attachmentId: id, name, path })),
         revision: p.revision,
         status: p.status,
         scope: p.scope ?? "proposal",
@@ -2890,6 +3126,18 @@ export class ResearchCoordinator {
         methodVersion: p.methodVersion,
         entry: p.entry,
         goal: p.goal,
+        passageEvidence:
+          p.teachingWorkflow && (role !== "reviewer" || canViewStage(p.currentStage))
+            ? teachingPassageEvidence(p).map(({ artifactId, questions, changed }) => ({
+                artifactId,
+                questions,
+                changed,
+              }))
+            : undefined,
+        questions:
+          p.teachingWorkflow && (role !== "reviewer" || canViewStage(p.currentStage))
+            ? teachingQuestions(p)
+            : undefined,
         path: p.path,
         execution: {
           applicationLimit: this.state.m3?.applicationLimit ?? 8,
@@ -2974,7 +3222,9 @@ export class ResearchCoordinator {
         analyses: p.analyses
           ?.filter((a) => isCurrentResearchAnalysis(p, a))
           .map(({ id, role, spec, sha256 }) => ({ id, role, spec, sha256 })),
-        members: p.members,
+        members: brief
+          ? p.members.map(({ role, status, model }) => ({ role, status, model }))
+          : p.members,
         knowledge: p.knowledge,
         artifacts: p.artifacts
           .filter((a) => a.revision === p.revision)
@@ -2997,6 +3247,43 @@ export class ResearchCoordinator {
       !(p.fusion && input.operation === "publish" && activeFusionAttempt(p, role))
     )
       throw new Error("课题组已暂停或审阅结束，不能继续写入。请由用户恢复或开启新一轮。");
+    if (input.operation === "method-library-search" || input.operation === "method-library-use") {
+      return this.mutate((s) => {
+        const current = researchProjectFor(s, ref)!;
+        const owner = researchM3Owner(current, role);
+        const catalog = publishedTeachingMethods(s.projects);
+        if (input.operation === "method-library-search")
+          return searchTeachingMethods(catalog, typeof input.query === "string" ? input.query : "");
+        const entry = catalog.find(
+          (item) => item.id === input.methodId && item.version === input.version,
+        );
+        if (
+          !entry ||
+          typeof input.reason !== "string" ||
+          !input.reason.trim() ||
+          input.reason.length > 3000
+        )
+          throw Error("请指定已收录的方法版本，并说明怎样用本题材料检验。");
+        const uses = (current.learnedMethods ??= []);
+        if (
+          !uses.some(
+            (u) =>
+              u.attemptId === owner.attempt.id &&
+              u.entry.id === entry.id &&
+              u.entry.version === entry.version,
+          )
+        )
+          uses.push({
+            entry,
+            taskId: owner.task.id,
+            attemptId: owner.attempt.id,
+            revision: current.revision,
+            at: now(),
+            rationale: input.reason.trim(),
+          });
+        return entry;
+      }, true);
+    }
     if ((LITERATURE_OPERATIONS as readonly string[]).includes(String(input.operation))) {
       // The actual external query/import happens outside the durable owner queue.
       const prepared = await prepareResearchLiteratureTool(p, role, callId, input);
@@ -3619,8 +3906,25 @@ export class ResearchCoordinator {
         throw new Error("成果正文需要 80–20000 字。");
       if (role === "lead" && ["stage-draft", "stage-revision"].includes(kind))
         await verifyResearchScopeSource(p, input.sourceIds);
-      const content =
+      let content =
         role === "lead" ? scopedResearchPublicationContent(p, input) : input.content.trim();
+      if (
+        p.teachingWorkflow &&
+        (p.goal === "tool" ||
+          (["paper", "design"].includes(p.goal ?? "") && input.toolHandoff !== undefined)) &&
+        p.currentStage === "design" &&
+        role === "lead" &&
+        ["stage-draft", "stage-revision"].includes(kind)
+      ) {
+        const handoff = decodeToolHandoff(input.toolHandoff);
+        for (const [heading, detail] of [
+          ["使用说明", handoff.instructions],
+          ["边界样例", handoff.boundaryExample],
+          ["试用情况", handoff.trial],
+        ] as const)
+          if (!content.includes(detail)) content += "\n\n## " + heading + "\n\n" + detail;
+        if (content.length > 20000) throw Error("工具、说明及边界样例合计超过20000字。");
+      }
       const refs =
         Array.isArray(input.refs) && input.refs.every((id) => typeof id === "string")
           ? (input.refs as string[])
@@ -3778,8 +4082,45 @@ export class ResearchCoordinator {
             }
           : {}),
       };
+      if (paperCheck)
+        Object.assign(
+          artifact,
+          teachingPublication(p, role, input, paperCheck.sourceIds, paperCheck.analysisIds),
+        );
+      if (paperCheck)
+        Object.assign(
+          artifact,
+          await writingPracticePublication(p, role, input, refs, paperCheck.sourceIds),
+        );
       p.artifacts.push(artifact);
       publishFusionArtifact(p, artifact);
+      if (
+        paperPracticeRequired(p) &&
+        role === "lead" &&
+        ((p.currentStage === "writing" && ["stage-draft", "stage-revision"].includes(kind)) ||
+          (p.currentStage === "audit" && artifact.readerManuscript))
+      ) {
+        const editing = p.currentStage === "writing";
+        const assignment = editing
+          ? "从提纲与试写段检查段首主张、证据和转折，指出读者在哪一步可能中断，区分表达与实质修改。"
+          : "独立复述论文的研究问题、回答、证据和边界，定位推断是否超出材料，并指出可行修法。";
+        await this.createSpecialist(
+          s,
+          p,
+          {
+            operation: "add-specialist",
+            kind: editing ? "editor" : "external-reviewer",
+            label: editing ? "论文试写编辑" : "独立论文试读者",
+            objective: assignment,
+            deliverable: "提交具名AI试读意见及具体位置。",
+            exitCondition: "提交针对本版的意见",
+            integrator: "mentor",
+            sourceIds: artifact.sourceIds ?? [],
+            artifactIds: [artifact.id],
+          },
+          artifact.id,
+        );
+      }
       recordResearchScopedResult(p, artifact, input, artifact.createdAt);
       if (artifact.languageBaselineId)
         applyResearchLanguageTool(
@@ -3796,6 +4137,19 @@ export class ResearchCoordinator {
         );
       await this.repository.writeArtifact(p, artifact);
       ensureFusionReviewDecision(p, artifact);
+      if (
+        p.teachingWorkflow &&
+        kind === "stage-review" &&
+        verdict === "accept" &&
+        input.methodCandidate !== undefined
+      ) {
+        try {
+          const draft = stageManuscript(p, p.currentStage);
+          if (draft) nominateTeachingMethod(p, draft, artifact, input.methodCandidate);
+        } catch (error) {
+          this.event(p, { type: "knowledge", role, detail: "候选方法待补：" + String(error) });
+        }
+      }
       this.event(p, {
         type: "published",
         role,
@@ -3807,6 +4161,19 @@ export class ResearchCoordinator {
         if (verdict === "accept") {
           if (p.workflowVersion === "fusion-v2") {
             const route = researchExecutionRoute(p, p.entryInventory);
+            if (
+              p.teachingWorkflow &&
+              p.currentStage === "design" &&
+              ["tool", "design", "paper"].includes(p.goal ?? "")
+            ) {
+              const manuscript = stageManuscript(p, "design")!;
+              const files = await this.repository.writeFinalPaper(p, manuscript);
+              (p.teachingDeliveries ??= []).push({
+                manuscriptId: manuscript.id,
+                reviewId: artifact.id,
+                files,
+              });
+            }
             if (p.currentStage === route.endStage) {
               if (p.currentStage === "audit" && p.goal !== "task" && p.entry !== "manuscript")
                 p.finalPaper = await this.repository.writeFinalPaper(
@@ -3876,7 +4243,7 @@ export class ResearchCoordinator {
       if (result.artifact.kind.startsWith("stage-"))
         await this.routePaperArtifact(result.project, result.artifact);
       else await this.route(result.project, result.artifact);
-      if (result.project.fusion) this.dispatchReadyFusionTasks(this.projectFor(ref)!);
+      if (result.project.fusion) this.dispatchAllReadyFusionTasks();
       else if (
         ["review", "stage-review"].includes(result.artifact.kind) &&
         result.artifact.verdict === "accept" &&
@@ -4178,14 +4545,16 @@ export class ResearchCoordinator {
   }
 
   private async routePaperArtifact(p: ResearchProject, a: ResearchArtifact): Promise<void> {
+    const pendingClaims = awaitingTeachingClaimRegistration(p, a);
     const destinations: Partial<Record<ResearchArtifactKind, ResearchRole[]>> = {
       "stage-material": ["lead", "reviewer"],
       "stage-draft": ["reviewer"],
       "stage-risk": [],
       "stage-critique": ["lead"],
       "stage-revision": ["reviewer"],
-      "stage-verification": a.verdict === "revise" && a.round < 2 ? ["lead"] : ["mentor"],
-      "stage-review": a.verdict === "revise" && a.round < 2 ? ["lead"] : [],
+      "stage-verification":
+        pendingClaims || (a.verdict === "revise" && a.round < 2) ? ["lead"] : ["mentor"],
+      "stage-review": a.verdict === "revise" && (a.round < 2 || pendingClaims) ? ["lead"] : [],
     };
     for (const to of destinations[a.kind] ?? []) {
       const planned = await this.mutate((s) => {
@@ -4208,8 +4577,9 @@ export class ResearchCoordinator {
         return true;
       });
       if (!planned) continue;
-      const task =
-        a.kind === "stage-draft"
+      const task = pendingClaims
+        ? "B 已保存第一次读稿意见，当时 A 正在登记本版主张。A 实读意见，补齐当前稿的主张与原始依据，然后 message 给 B 重读同稿，以新的 stage-verification 引用之前的核查。若 B 提出实质改稿或需要现实材料，按其具体理由处理，必要时通知导师。"
+        : a.kind === "stage-draft"
           ? "B 先发布本阶段 stage-risk，再实际 read 此稿；有实质问题提交 stage-critique，无需修改可给出理由并直接 stage-verification。"
           : a.kind === "stage-revision"
             ? "B 实际 read 最新修订，提交 stage-verification、refs 引用本稿，verdict=accept/revise/hold。"
@@ -4218,7 +4588,14 @@ export class ResearchCoordinator {
               : to === "lead" && a.kind !== "stage-material"
                 ? "A 实际 read 本意见，提交完整 stage-revision，refs 包含本意见。"
                 : "共同资料已可读取，完成独立判断后按需使用；不必另外回复资料通知。";
-      const prompt = `中途交接：stage=${a.stage}，artifactId=${a.id}，revision=${p.revision}。用 research_group read 读取原文。${task}`;
+      const claimNote =
+        to === "reviewer" &&
+        paperPracticeRequired(p) &&
+        (a.stage === "writing" || a.stage === "audit") &&
+        (a.kind === "stage-draft" || a.kind === "stage-revision")
+          ? "A 发布正文后继续登记本稿主张。先实读正文和原文，对论文可提出内容意见。仅欠 A 正在登记的依据时，发消息给 A，等补齐消息再通过同稿核查。"
+          : "";
+      const prompt = `中途交接：stage=${a.stage}，artifactId=${a.id}，revision=${p.revision}。用 research_group read 读取原文。${task}${claimNote}`;
       if (p.fusion) this.deliverFusion(p.id, to, prompt, fusionTaskId(p, to, a.stage));
       else this.deliver(p.id, to, prompt);
     }
@@ -4236,22 +4613,25 @@ export class ResearchCoordinator {
     const stageId: ResearchStageId =
       fusionRoleStage(p, role) ?? paperStage(p) ?? (review ? "review" : "question");
     const selected = researchStages(p).find((stage) => stage.id === stageId)!;
-    const { models, ...stage } = selected;
+    const { models: _models, ...stage } = selected;
     const attempt = activeFusionAttempt(p, role);
+    const legacy = !p.fusion ? activeLegacyExecution(this.state, p.id, role) : undefined;
     const selection = selectResearchTaskModel(
       this.state,
       p,
       role,
       attempt?.taskId ?? fusionTaskId(p, role, stageId),
       stageId,
+      !legacy,
     );
+    // Keep the admitted role model through subsequent tool calls of this same run.
     return {
       role,
       stage,
-      model: attempt?.model
-        ? (attempt.model as ResearchModel)
-        : (selection.model ?? (p.workflowVersion === "fusion-v2" ? undefined : models[role])),
-      modelSource: attempt?.modelSource ?? selection.source,
+      model: attempt
+        ? (attempt.model as ResearchModel | undefined)
+        : (legacy?.roleModel ?? selection.model),
+      modelSource: attempt?.modelSource ?? (legacy?.roleModel ? "role-override" : selection.source),
       revision: p.revision,
       active: p.status === "running",
     };

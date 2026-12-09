@@ -19,6 +19,8 @@ import {
 import { ResearchRepository } from "../../electron/research-group/repository";
 import { ResearchCoordinator, type ResearchHost } from "../../electron/research-group/coordinator";
 
+import { TINY_PNG_BASE64 } from "../helpers/electron-app";
+
 const sha = (data: string) => createHash("sha256").update(data).digest("hex");
 async function fixture() {
   const workspace = await mkdtemp(join(tmpdir(), "lancer-ac16-"));
@@ -174,6 +176,31 @@ test("archive relocates with pinned files, readable manuscripts and a real indep
     receipt.manifestSha256,
   );
 });
+test("a fixed Chinese figure travels with the reader HTML and original Markdown through research archive relocation", async () => {
+  const { project, workspace } = await fixture();
+  const figure = "图册/拉杆装置.png";
+  const bytes = Buffer.from(TINY_PNG_BASE64, "base64");
+  await mkdir(join(workspace, "图册"));
+  await writeFile(join(workspace, figure), bytes);
+  project.artifacts[0]!.content =
+    "# 学生用题本\n如图所示，描述装置。\n![拉杆与导轨](图册/拉杆装置.png)";
+  project.finalPaper = await new ResearchRepository(workspace).writeFinalPaper(
+    project,
+    project.artifacts[0]!,
+  );
+  const archived = await exportResearchArchive(project, selection);
+  const moved = join(await mkdtemp(join(tmpdir(), "research-figure-moved-")), "archive");
+  await cp(archived.directory, moved, { recursive: true });
+  await rename(workspace, workspace + "-retained");
+  const { files } = await validateResearchArchive(moved);
+  expect(files.get("deliveries/0/" + figure)).toEqual(bytes);
+  expect(files.get("deliveries/0/paper.md")!.toString()).toContain("![拉杆与导轨](" + figure + ")");
+  const html = files.get("deliveries/0/paper.html")!.toString();
+  expect(html).toContain('alt="拉杆与导轨"');
+  expect(html).toContain('src="' + figure.split("/").map(encodeURIComponent).join("/") + '"');
+  expect(files.get("index.html")!.toString()).toContain("拉杆装置.png");
+});
+
 test("unlicensed data also excludes every analysis input copy; source tampering and links fail export", async () => {
   const s = await fixture();
   const receipt = await exportResearchArchive(s.project, { sourceIds: [], datasetIds: [] });
@@ -351,4 +378,38 @@ test("accepted Word and Markdown are archived with their fixed manuscript identi
   expect((await validateResearchArchive(receipt.directory)).manifestSha256).toBe(
     receipt.manifestSha256,
   );
+});
+
+test("old HTML without a digest is verified from its export snapshot, or reported missing if unverifiable", async () => {
+  const s = await fixture();
+  const files = await new ResearchRepository(s.workspace).writeFinalPaper(
+    s.project,
+    s.project.artifacts[0]!,
+  );
+  s.project.finalPaper = files;
+  const provenance = JSON.parse(await readFile(files.provenance, "utf8")) as Record<
+    string,
+    unknown
+  >;
+  const html = await readFile(files.html, "utf8");
+  expect(provenance.htmlSha256).toBe(sha(html));
+  delete provenance.htmlSha256;
+  await writeFile(files.provenance, JSON.stringify(provenance));
+  s.project.path = "review";
+  const intact = await exportResearchArchive(s.project, selection);
+  expect(
+    (await validateResearchArchive(intact.directory)).files
+      .get("deliveries/0/paper.html")
+      ?.toString(),
+  ).toBe(html);
+  await writeFile(files.html, html.replace("样本数 4。", "样本数 5。"));
+  await expect(exportResearchArchive(s.project, selection)).rejects.toThrow("固定版本");
+  delete provenance.sources;
+  await writeFile(files.provenance, JSON.stringify(provenance));
+  const older = await validateResearchArchive(
+    (await exportResearchArchive(s.project, selection)).directory,
+  );
+  expect(older.files.has("deliveries/0/paper.html")).toBe(false);
+  expect(older.files.has("deliveries/0/paper.md")).toBe(true);
+  expect(older.manifest.missing.some((m) => m.reason.includes("HTML"))).toBe(true);
 });

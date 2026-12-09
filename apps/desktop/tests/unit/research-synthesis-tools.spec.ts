@@ -720,6 +720,32 @@ test("unbound legacy reads stay historical and cannot count as current synthesis
   expect(f.p.sourceReads).toHaveLength(2);
 });
 
+test("reading after a saved long review decision still pins the exact decision", async () => {
+  const f = await fixture();
+  const graph = f.p.fusion!;
+  const id = "review-condition:fixture";
+  const oldDigest = JSON.stringify({ question: "继续复核？", context: "同版审阅".repeat(200) });
+  const pin = {
+    ...graph.inputs[0]!,
+    inputId: id,
+    kind: "decision" as const,
+    actual: false,
+    digest: oldDigest,
+    version: 1,
+  };
+  graph.inputs.push(pin);
+  graph.adoptedInputs.push({ inputId: id, version: 1 });
+  const attemptId = captureResearchSynthesisOwner(f.p, "reviewer").attemptId;
+  graph.attempts.find((a) => a.id === attemptId)!.inputRefs.push({ inputId: id, version: 1 });
+  const { captured, receipt } = f.sourceRead("reviewer");
+  expect(captured.inputs.find((input) => input.inputId === id)?.digest).toBe(
+    researchHash(oldDigest),
+  );
+  const stored = f.p.fusion!.inputs.find((input) => input.inputId === id)!;
+  stored.digest = oldDigest.replace("继续", "再次");
+  expect(() => recordResearchSynthesisSourceRead(f.p, captured, receipt.id)).toThrow();
+});
+
 test("native read capture rejects a late old request; same-session old-native reads do not authorize new work", async () => {
   const f = await fixture();
   const { captured, receipt } = f.sourceRead("lead", "S1", { bind: false });

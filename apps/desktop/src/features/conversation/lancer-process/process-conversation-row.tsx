@@ -124,14 +124,8 @@ export function ProcessConversationRow({
           data-anchor-key={state.flightTimes && event ? `chat:${event.id}` : undefined}
         />
         <div className="who">
-          <ShellAssistantAvatar
-            identity={data.assistantId ?? message.actor ?? "grok"}
-            avatar={data.assistants?.profiles.find((p) => p.id === data.assistantId)?.avatar}
-          />
-          <b title={actorName(data, message.actor ?? "grok")}>
-            {data.assistants?.profiles.find((p) => p.id === data.assistantId)?.name ??
-              actorName(data, message.actor ?? "grok")}
-          </b>
+          <ShellAssistantAvatar identity={message.actor ?? "grok"} />
+          <b>{actorName(data, message.actor ?? "grok")}</b>
           <time className="process-message-time">
             {message.timestampLabel ?? (data.assistants ? "" : clock(message.time))}
           </time>

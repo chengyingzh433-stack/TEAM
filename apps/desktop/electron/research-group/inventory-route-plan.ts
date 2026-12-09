@@ -1,3 +1,4 @@
+import { missingTeachingEvidence } from "../../contracts/teaching-inquiry";
 import { createHash } from "node:crypto";
 import type { ResearchProject } from "../../contracts/research-group";
 import { researchDecisionStatus } from "./task-graph";
@@ -12,7 +13,8 @@ type Stage = (typeof FUSION_STAGE_IDS)[number];
 export type ResearchInventoryInput = Pick<
   ResearchProject,
   "entry" | "goal" | "path" | "task" | "importedMaterials" | "evidence" | "fusion"
-> & { revision?: number };
+> &
+  Partial<Pick<ResearchProject, "teachingWorkflow" | "artifacts" | "revision" | "m3">>;
 export interface ResearchInventoryFileObservation {
   file: string;
   status: "readable" | "missing" | "unreadable";
@@ -269,7 +271,9 @@ export function planResearchEntryInventory(
         : datasets.size || adoptedDesigns.size
           ? "design"
           : adoptedManuscripts.size
-            ? "audit"
+            ? input.teachingWorkflow && input.goal === "paper"
+              ? "design"
+              : "audit"
             : "question";
     if (researchSourceIds.size && !accepted.has("synthesis"))
       limitations.push(
@@ -348,6 +352,7 @@ export function planResearchEntryInventory(
     );
   }
   if (
+    !input.teachingWorkflow &&
     input.goal === "paper" &&
     (input.path ?? "quantitative") === "quantitative" &&
     !datasets.size &&
@@ -360,6 +365,25 @@ export function planResearchEntryInventory(
       "实际量化分析等待真实材料、来源和质量核对；方案可先完成，独立文献工作仍可继续。",
     );
   }
+  if (
+    input.teachingWorkflow &&
+    input.artifacts &&
+    input.revision !== undefined &&
+    input.entry !== "manuscript"
+  )
+    for (const reason of missingTeachingEvidence({
+      ...input,
+      artifacts: input.artifacts,
+      revision: input.revision,
+      evidence: input.evidence
+        ? {
+            ...input.evidence,
+            sources: input.evidence.sources.filter((s) => sourceIds.has(s.id)),
+            datasets: input.evidence.datasets.filter((d) => datasets.has(d.id)),
+          }
+        : undefined,
+    }))
+      need("implementation-data", "analysis", false, "待取证：" + reason);
   const hasInspectedBasis = reusable.length > 0 || checkedCandidates.size > 0;
   const fingerprint = createHash("sha256")
     .update(

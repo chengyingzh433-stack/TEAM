@@ -51,6 +51,7 @@ export function selectResearchTaskModel(
   role: ResearchRole,
   taskId: string,
   stage: string,
+  includeRoleSetting = true,
 ): { model?: ResearchModel; source: ResearchModelSource } {
   const recovery = p.m3?.recoveries?.filter((r) => r.taskId === taskId).at(-1);
   const last = p.fusion?.attempts.filter((a) => a.taskId === taskId).at(-1);
@@ -62,6 +63,7 @@ export function selectResearchTaskModel(
   )
     return { model: recovery.model, source: "authorized-recovery" };
   const options: [ResearchModel | undefined, ResearchModelSource][] = [
+    [includeRoleSetting ? p.roleSettings?.[role]?.model : undefined, "role-override"],
     [p.m3?.taskModels?.[taskId], "task-override"],
     [p.stages?.find((s) => s.id === stage)?.models[role], "stage-role"],
     [p.m3?.defaultModels?.[role], "project-default"],

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { RESEARCH_EDITORIAL_GUIDE } from "../research-group/language-editorial";
 import {
   formatSharedResearchMethod,
   type SharedResearchMethodSnapshot,
@@ -48,6 +49,12 @@ export async function loadCyzWorkflowGuide(
     `当前平台：${process.platform}。执行下列 Lancer 专用说明；方法参考按需通过文件工具读取。参考原文中的 Skill 安装、宿主操作和全流程要求不能扩大当前任务。`,
     `资源根目录：${root}\n项目模板与脚本：${join(root, "cyz-edu-research")}\n中文语言指导：${join(root, "humanizer-zh", "SKILL.md")}\n英文语言指导：${join(root, "humanizer", "SKILL.md")}\n语言依赖锁：${join(root, "dependencies.lock.json")}`,
     ...contents.map((content, index) => `### 指导文件：${join(root, files[index]!)}\n${content}`),
+    ...(stage === "S7" || stage === "S8"
+      ? [
+          RESEARCH_EDITORIAL_GUIDE,
+          "校样以读者收到的文件为准。用 review_education_manuscript 分别核对实际 Markdown 和 DOCX，查出缺图或协作过程话术后回到对应位置修订，再读回最终版。",
+        ]
+      : []),
     `## 方法参考（按需读取）\n仅在本轮需要相应方法细节时读取，按上面的范围和载体约定使用；无需逐篇展开或照搬原文流程。\n${references.map((name) => `- ${join(root, "cyz-edu-research", "references", name)}`).join("\n")}`,
     "本次仅推进用户要求的工作。后续阶段和关键学术决定须依据项目状态与用户选择；不因选中阶段、模型回复或子任务返回而自动标记质量关卡通过。",
   ].join("\n\n");

@@ -1,5 +1,23 @@
+import {
+  acceptedTeachingDraft,
+  teachingPaths,
+  decodeClassroomTrial,
+  decodeTeachingQuestions,
+  decodeQuestionResults,
+  decodeToolHandoff,
+} from "../../contracts/teaching-inquiry";
+import {
+  publishedTeachingMethods,
+  decodePublishedTeachingMethod,
+} from "../../contracts/teaching-method-library";
+import { validateTeachingCandidates } from "./method-packages";
+import { validateWritingPractice } from "./writing-practice";
+import { renderResearchPaperHtml } from "./paper-html";
 import { createResearchDocx } from "./paper-docx";
+import { collectResearchPaperAssets } from "./paper-assets";
 import { isCurrentResearchAnalysis } from "./paper-pipeline";
+import { assertReaderManuscriptReady, manuscriptReviewFindings } from "./manuscript-review";
+import { reviewEducationManuscriptDocxBytes } from "./manuscript-file-review";
 import { validateResearchM3State } from "./m3-validation";
 import { validateResearchLanguageProject } from "./language-tools";
 import { validateSourcePageProject } from "./source-page-tools";
@@ -27,12 +45,13 @@ import { snapshotSharedResearchMethod } from "../../contracts/shared-research-me
 import { decodeResearchTaskGraph } from "../../contracts/research-task-graph";
 import { decodeImportedResearchMaterials } from "../../contracts/research-materials";
 import { decodeResearchInputHistory } from "../../contracts/research-input-history";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join } from "node:path";
 import type { ResearchLegacyMigrationRecord } from "../../contracts/research-legacy-migration";
 import {
   RESEARCH_ROLES,
   isResearchStageId,
+  decodeResearchContext,
   decodeResearchAction,
   decodeResearchStages,
   type ResearchGroupsState,
@@ -50,7 +69,8 @@ export function decodeResearchState(value: unknown): ResearchGroupsState {
     !Array.isArray(s.projects)
   )
     throw new Error("课题组保存文件无效，原文件已保留。");
-  if (s.config.knowledgeDir) decodeResearchAction({ kind: "configure", config: s.config });
+  if (s.config.knowledgeDir || s.config.roleModelDefaults)
+    decodeResearchAction({ kind: "configure", config: s.config });
   for (const p of s.projects) {
     if (
       !p ||
@@ -69,7 +89,40 @@ export function decodeResearchState(value: unknown): ResearchGroupsState {
       !Array.isArray(p.packets)
     )
       throw new Error("课题组项目记录无效，原文件已保留。");
+    if (
+      p.attachmentRefs !== undefined &&
+      (!Array.isArray(p.attachmentRefs) ||
+        p.attachmentRefs.some(
+          (r) =>
+            !r ||
+            typeof r.id !== "string" ||
+            typeof r.name !== "string" ||
+            typeof r.path !== "string" ||
+            !isAbsolute(r.path) ||
+            !/^\d+$/.test(r.device) ||
+            !/^\d+$/.test(r.inode) ||
+            (r.memberSessionId !== undefined && typeof r.memberSessionId !== "string"),
+        ))
+    )
+      throw Error("课题附件地址记录无效，原文件已保留。");
+    if (p.roleSettings !== undefined) {
+      if (!p.roleSettings || typeof p.roleSettings !== "object" || Array.isArray(p.roleSettings))
+        throw Error("无效课题角色设置。");
+      for (const [role, setting] of Object.entries(p.roleSettings))
+        decodeResearchAction({ kind: "set-role-setting", target: p.root, role, setting });
+    }
     decodeResearchMethodConfig(p);
+    if (
+      p.teachingWorkflow !== undefined &&
+      (p.teachingWorkflow !== 1 || p.workflowVersion !== "fusion-v2")
+    )
+      throw Error("无法识别教学研究流程版本。");
+    for (const artifact of p.artifacts) {
+      if (artifact.questions !== undefined) decodeTeachingQuestions(artifact.questions);
+      if (artifact.questionResults !== undefined) decodeQuestionResults(artifact.questionResults);
+      if (artifact.toolHandoff !== undefined) decodeToolHandoff(artifact.toolHandoff);
+    }
+    if (p.contextPolicy !== undefined) decodeResearchContext(p.contextPolicy);
     if (p.inputHistory !== undefined) {
       const history = decodeResearchInputHistory(p.inputHistory);
       if (
@@ -121,6 +174,32 @@ export function decodeResearchState(value: unknown): ResearchGroupsState {
     if (p.contentChecks !== undefined) decodeResearchContentChecks(p.contentChecks);
     validateResearchLiteratureProject(p);
     validateResearchLanguageProject(p);
+    validateWritingPractice(p);
+    validateTeachingCandidates(p);
+    for (const { at, ...trial } of p.classroomTrials ?? []) {
+      decodeClassroomTrial(trial);
+      if (
+        !Number.isFinite(Date.parse(at)) ||
+        !p.artifacts.some((a) => a.id === trial.manuscriptId && a.toolHandoff) ||
+        !p.teachingDeliveries?.some((d) => d.manuscriptId === trial.manuscriptId)
+      )
+        throw Error("课堂试用记录缺少对应的获审工具。");
+    }
+    for (const use of p.learnedMethods ?? []) {
+      decodePublishedTeachingMethod(use.entry);
+      if (
+        !use.rationale.trim() ||
+        use.rationale.length > 3000 ||
+        !Number.isFinite(Date.parse(use.at)) ||
+        !p.fusion?.attempts.some(
+          (a) =>
+            a.id === use.attemptId &&
+            a.taskId === use.taskId &&
+            a.taskId.startsWith(`v${use.revision}:`),
+        )
+      )
+        throw Error("方法应用缺少本课题任务及使用依据。");
+    }
     validateSourcePageProject(p);
     validateResearchSynthesisProject(p);
     for (const operation of p.literatureToolOperations ?? []) {
@@ -448,8 +527,12 @@ export class ResearchRepository {
   recoveredFromBackup = false;
   private readonly path: string;
   private readonly migrationDirectory: string;
+  private readonly methodCatalogPath: string;
+  private catalogContents?: string;
+  methodCatalogWarning?: string;
   constructor(userDataDir: string) {
     this.path = join(userDataDir, "research-groups.json");
+    this.methodCatalogPath = join(userDataDir, "research-method-library", "catalog.json");
     this.migrationDirectory = join(userDataDir, "research-migrations");
   }
   legacyMigrationRecordFile(id: string): string {
@@ -493,9 +576,12 @@ export class ResearchRepository {
     this.recoveredFromBackup = r.recovered;
     if (r.corrupted && !r.recovered)
       throw new Error("课题组文件损坏；未覆盖文件，请恢复有效备份。");
-    return r.value === undefined
-      ? { version: 1, config: { knowledgeDir: "" }, projects: [] }
-      : decodeResearchState(r.value);
+    const state: ResearchGroupsState =
+      r.value === undefined
+        ? { version: 1, config: { knowledgeDir: "" }, projects: [] }
+        : decodeResearchState(r.value);
+    await this.refreshMethodCatalog(state);
+    return state;
   }
   async save(state: ResearchGroupsState): Promise<void> {
     decodeResearchState(state);
@@ -504,6 +590,45 @@ export class ResearchRepository {
       JSON.stringify(state, null, 2) + "\n",
       decodeResearchState,
     );
+    await this.refreshMethodCatalog(state);
+  }
+  private async refreshMethodCatalog(state: ResearchGroupsState): Promise<void> {
+    try {
+      await this.syncMethodCatalog(state);
+      this.methodCatalogWarning = undefined;
+    } catch (error) {
+      this.catalogContents = undefined;
+      this.methodCatalogWarning =
+        "课题中的收录决定已保留。本机共用目录文件写入失败，下次保存或打开时将重试。" +
+        String(error);
+    }
+  }
+  private async syncMethodCatalog(state: ResearchGroupsState): Promise<void> {
+    const methods = publishedTeachingMethods(state.projects);
+    const contents = JSON.stringify({ version: 1, methods }, null, 2) + "\n";
+    if (this.catalogContents === contents) return;
+    if (this.catalogContents === undefined) {
+      const previous = await readJsonWithBackup(this.methodCatalogPath);
+      if (
+        previous.contents?.toString("utf8") === contents ||
+        (previous.value === undefined && !previous.corrupted && !methods.length)
+      ) {
+        this.catalogContents = contents;
+        return;
+      }
+    }
+    await writeFileAtomicQueued(this.methodCatalogPath, contents, (value) => {
+      if (
+        !value ||
+        typeof value !== "object" ||
+        !("methods" in value) ||
+        !Array.isArray(value.methods)
+      )
+        throw Error("本机方法目录无效。");
+      for (const entry of value.methods as unknown[]) decodePublishedTeachingMethod(entry);
+      return value;
+    });
+    this.catalogContents = contents;
   }
   async writeArtifact(project: ResearchProject, artifact: ResearchArtifact): Promise<void> {
     const dir = join(project.workspacePath, ".lancer", "research-groups", project.id);
@@ -519,17 +644,95 @@ export class ResearchRepository {
     manuscriptValue: ResearchArtifact,
     deliveryStatus: "accepted" | "review" = "accepted",
   ): Promise<NonNullable<ResearchProject["finalPaper"]>> {
-    // Pin every exported byte before the first IO yield. Callers can advance their live project.
+    // Pin the text and metadata before the first IO yield. All formats then share one snapshot of each image.
     const project = structuredClone(projectValue);
     const manuscript = structuredClone(manuscriptValue);
+    const teachingDesign =
+      project.teachingWorkflow &&
+      manuscript?.stage === "design" &&
+      ["design", "tool", "paper"].includes(project.goal ?? "") &&
+      acceptedTeachingDraft(project, "design")?.id === manuscript.id;
     if (
       !manuscript ||
-      (deliveryStatus === "accepted" && manuscript.stage !== "audit") ||
+      (deliveryStatus === "accepted" && manuscript.stage !== "audit" && !teachingDesign) ||
       !["stage-revision", "stage-draft"].includes(manuscript.kind) ||
       manuscript.revision !== project.revision ||
       !project.artifacts.some((artifact) => isDeepStrictEqual(artifact, manuscript))
     )
       throw new Error("缺少同版全文审阅阶段的完整终稿。");
+    const readerFindings = manuscriptReviewFindings(project, manuscript.stage, manuscript.content);
+    if (deliveryStatus === "accepted") assertReaderManuscriptReady(readerFindings);
+    const sources =
+      project.evidence?.sources.filter((s) => manuscript.sourceIds?.includes(s.id)) ?? [];
+    const manuscriptSha256 = createHash("sha256").update(manuscript.content).digest("hex");
+    const scoped = project.m3?.results?.find(
+      (result) => result.artifactId === manuscript.id && result.kind === "chapter-edit",
+    );
+    const scope = project.m3?.scopes?.find(
+      (item) => item.id === scoped?.scopeId && item.revision === manuscript.revision,
+    );
+    // A cited paper can be unrelated to where this manuscript was written. Only an exact original or the pinned chapter provides a base directory.
+    const sourceDirectories = new Set(
+      sources
+        .filter(
+          (source) =>
+            !source.materialImportId &&
+            ["manuscript", "design"].includes(source.kind) &&
+            isAbsolute(source.file) &&
+            /\.(?:md|markdown)$/i.test(source.file) &&
+            (source.sha256 === manuscriptSha256 ||
+              (scope?.sourceId === source.id && scope.sourceSha256 === source.sha256)),
+        )
+        .map((source) => dirname(source.file)),
+    );
+    const sourceDirectory = sourceDirectories.size === 1 ? [...sourceDirectories][0] : undefined;
+    const basename =
+      deliveryStatus === "review"
+        ? "论文审阅稿"
+        : teachingDesign
+          ? project.goal === "tool"
+            ? "教学或评价工具"
+            : "研究方案"
+          : "论文终稿";
+    const reserved = new Set([
+      `${basename}.md`,
+      `${basename}.html`,
+      `${basename}.docx`,
+      "研究溯源.json",
+    ]);
+    const collected = await collectResearchPaperAssets(
+      project.workspacePath,
+      manuscript.content,
+      sourceDirectory,
+    );
+    const assets = collected.assets.filter((asset) => {
+      if (!reserved.has(asset.relativePath.split("/")[0]!.toLowerCase())) return true;
+      collected.issues.push({
+        line: asset.line,
+        reason: "图像目录与交付文件同名，请更改源图相对路径。",
+      });
+      return false;
+    });
+    collected.issues.sort((a, b) => a.line - b.line);
+    const uniqueImages = [...new Map(assets.map((asset) => [asset.relativePath, asset])).values()];
+    const docx = Buffer.from(createResearchDocx(project, manuscript, deliveryStatus, assets));
+    const wordReview = await reviewEducationManuscriptDocxBytes(docx).catch(() => ({
+      findings: [],
+      boundary: "此次未能核对 Word 正文的绘图对象，请在实际交付的 Word 文件中检查题面。",
+    }));
+    const docxFigureReview = {
+      findings: wordReview.findings.filter((issue) => issue.code.startsWith("figure-")),
+      boundary: wordReview.boundary,
+    };
+    const missing = docxFigureReview.findings.filter((issue) => issue.code === "figure-not-found");
+    if (deliveryStatus === "accepted" && missing.length) {
+      const positions = missing
+        .map((issue) => `《${issue.section}》正文第 ${issue.line} 段「${issue.excerpt}」`)
+        .join("，");
+      throw new Error(
+        `待交付 Word 的 ${positions} 明确指图，实际正文中未检出绘图对象。请在对应题目旁单独一行引用可读取的本地 PNG 或 JPEG，或把装置、标记和数据写成可独立作答的题干，再提交新稿。${collected.issues.map((issue) => ` 原稿第 ${issue.line} 行：${issue.reason}`).join("")}`,
+      );
+    }
     const directoryPrefix = join(
       project.workspacePath,
       ".lancer",
@@ -537,20 +740,19 @@ export class ResearchRepository {
       project.id,
       `${deliveryStatus === "review" ? "review" : "paper"}-v${project.revision}-${manuscript.id}`,
     );
-    await mkdir(join(directoryPrefix, ".."), { recursive: true });
-    const directory = await mkdtemp(directoryPrefix + "-");
-    const basename = deliveryStatus === "review" ? "论文审阅稿" : "论文终稿";
-    const files = {
-      docx: join(directory, `${basename}.docx`),
-      markdown: join(directory, `${basename}.md`),
-      html: join(directory, `${basename}.html`),
-      provenance: join(directory, "研究溯源.json"),
-    };
-    const sources =
-      project.evidence?.sources.filter((s) => manuscript.sourceIds?.includes(s.id)) ?? [];
     const analyses = project.analyses?.filter((a) => isCurrentResearchAnalysis(project, a)) ?? [];
-    const docx = createResearchDocx(project, manuscript, deliveryStatus);
+    const body = renderResearchPaperHtml(
+      manuscript,
+      project.id,
+      teachingPaths(project).includes("quantitative"),
+      deliveryStatus,
+      sources,
+      "reader",
+      assets,
+    );
     const provenance = {
+      htmlPresentation: "reader",
+      htmlSha256: createHash("sha256").update(body).digest("hex"),
       deliveryStatus,
       docxSha256: createHash("sha256").update(docx).digest("hex"),
       format: "lancer-research-provenance/2",
@@ -558,7 +760,23 @@ export class ResearchRepository {
       revision: project.revision,
       manuscriptId: manuscript.id,
       path: project.path ?? "quantitative",
-      manuscriptSha256: createHash("sha256").update(manuscript.content).digest("hex"),
+      manuscriptSha256,
+      manuscriptReviewFindings: readerFindings,
+      ...(project.teachingWorkflow
+        ? {
+            teachingWorkflow: 1,
+            goal: project.goal,
+            questions: manuscript.questions,
+            questionResults: manuscript.questionResults,
+            toolHandoff: manuscript.toolHandoff,
+          }
+        : {}),
+      docxFigureReview,
+      paperImages: uniqueImages.map((image) => ({
+        path: image.relativePath,
+        sha256: createHash("sha256").update(image.bytes).digest("hex"),
+      })),
+      paperImageIssues: collected.issues,
       scope: project.scope,
       datasets: project.evidence?.datasets,
       sources,
@@ -604,48 +822,28 @@ export class ResearchRepository {
       ),
       notice: "由多模型课题组辅助完成的研究稿。审阅通过不代替作者核验、研究许可或发表审查。",
     };
-    const escape = (value: string) =>
-      value
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    const toc: { id: string; text: string }[] = [];
-    let index = 0;
-    const lines = manuscript.content.split(/\r?\n/),
-      html: string[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]!,
-        heading = line.match(/^(#{1,3})\s+(.+)/);
-      if (heading) {
-        const id = `section-${++index}`;
-        toc.push({ id, text: heading[2]! });
-        html.push(
-          `<h${heading[1]!.length} id="${id}">${escape(heading[2]!)}</h${heading[1]!.length}>`,
-        );
-      } else if (line.trim().startsWith("|")) {
-        const rows: string[] = [];
-        while (i < lines.length && lines[i]!.trim().startsWith("|")) {
-          const current = lines[i++]!;
-          if (!/^\s*\|[\s|:\-]+\|\s*$/.test(current))
-            rows.push(
-              `<tr>${current
-                .trim()
-                .replace(/^\||\|$/g, "")
-                .split("|")
-                .map((cell) => `<td>${escape(cell.trim())}</td>`)
-                .join("")}</tr>`,
-            );
-        }
-        i--;
-        html.push(`<div class="table"><table>${rows.join("")}</table></div>`);
-      } else if (line.trim()) html.push(`<p>${escape(line)}</p>`);
+    await mkdir(dirname(directoryPrefix), { recursive: true });
+    const directory = await mkdtemp(directoryPrefix + "-");
+    const files = {
+      docx: join(directory, `${basename}.docx`),
+      markdown: join(directory, `${basename}.md`),
+      html: join(directory, `${basename}.html`),
+      provenance: join(directory, "研究溯源.json"),
+    };
+    try {
+      for (const image of uniqueImages) {
+        const target = join(directory, image.relativePath);
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(target, image.bytes, { flag: "wx" });
+      }
+      await writeFile(files.markdown, manuscript.content + "\n", { flag: "wx" });
+      await writeFile(files.html, body, { flag: "wx" });
+      await writeFile(files.docx, docx, { flag: "wx" });
+      await writeFile(files.provenance, JSON.stringify(provenance, null, 2) + "\n", { flag: "wx" });
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true });
+      throw error;
     }
-    const body = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>教育研究论文终稿</title><style>body{margin:auto;max-width:1100px;padding:32px;color:#222;font:16px/1.85 system-ui,sans-serif;background:#faf9f5}nav{padding:16px;background:#fff;border:1px solid #ddd}article{margin-top:24px;padding:32px;background:white}h1,h2,h3{line-height:1.4;scroll-margin-top:20px}p{white-space:pre-wrap;overflow-wrap:anywhere}.table{overflow:auto}table{border-collapse:collapse;width:100%}td{border:1px solid #ddd;padding:8px}a{color:#215d8a}@media(max-width:650px){body{padding:12px}article{padding:16px}}@media print{nav{display:none}body,article{padding:0;background:white}}</style><nav><b>论文目录</b><ol>${toc.map((t) => `<li><a href="#${t.id}">${escape(t.text)}</a></li>`).join("")}</ol></nav><article><p>${deliveryStatus === "review" ? "审阅稿 · 待核验，尚未作为本轮接受稿交付" : "本轮接受稿"}；输入版本 ${project.revision}；稿件 ${escape(manuscript.id)}</p>${html.join("\n")}<h2>来源与复现记录</h2><ul>${sources.map((s) => `<li>[SRC:${escape(s.id)}] ${escape(s.authors)} (${escape(s.year)}). ${escape(s.title)}. ${/^https?:\/\//.test(s.url) ? `<a href="${escape(s.url)}">原始来源</a>` : escape(s.url)}</li>`).join("")}</ul><p>项目 ${escape(project.id)}，输入版本 ${project.revision}。${(project.path ?? "quantitative") === "quantitative" ? "分析程序、数据副本与参数见项目的 analysis 文件夹；" : "本稿采用非数值路径，固定文本片段与分析记录见研究溯源；"}完整来源、摘要、读取记录与审阅链见研究溯源.json。</p></article></html>`;
-    await writeFile(files.markdown, manuscript.content + "\n", { flag: "wx" });
-    await writeFile(files.html, body, { flag: "wx" });
-    await writeFile(files.docx, docx, { flag: "wx" });
-    await writeFile(files.provenance, JSON.stringify(provenance, null, 2) + "\n", { flag: "wx" });
     return files;
   }
   async exportProject(project: ResearchProject): Promise<void> {

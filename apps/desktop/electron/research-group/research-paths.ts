@@ -1,3 +1,8 @@
+import {
+  teachingQuestions,
+  teachingPaths,
+  decodeQuestionResults,
+} from "../../contracts/teaching-inquiry";
 import { randomUUID } from "node:crypto";
 import { decodeResearchPathRecord } from "../../contracts/research-m3";
 import type { ResearchPathRecord } from "../../contracts/research-m3";
@@ -12,8 +17,9 @@ import { applyResearchChange, setResearchInput } from "./task-graph";
 import { FUSION_STAGE_IDS } from "../../contracts/research-method";
 import { researchStages } from "../../contracts/research-group";
 
-export const isNonNumericResearch = (p: Pick<ResearchProject, "workflowVersion" | "path">) =>
-  p.workflowVersion === "fusion-v2" && !!p.path && p.path !== "quantitative";
+export const isNonNumericResearch = (p: ResearchProject) =>
+  p.workflowVersion === "fusion-v2" &&
+  teachingPaths(p).some((path) => path !== "quantitative" && path !== "planned");
 
 export function changeResearchPath(
   p: ResearchProject,
@@ -132,9 +138,14 @@ export function currentResearchPathRecord(p: ResearchProject, id: unknown): Rese
   if (
     !record ||
     record.revision !== p.revision ||
-    record.input.path !== p.path ||
+    !teachingPaths(p).includes(record.input.path) ||
     !task ||
-    task.inputVersion !== record.taskVersion ||
+    (record.questionId
+      ? !teachingQuestions(p).some(
+          (q) =>
+            q.id === record.questionId && researchHash(JSON.stringify(q)) === record.questionDigest,
+        )
+      : task.inputVersion !== record.taskVersion) ||
     record.sources.some(
       (s) => !p.evidence?.sources.some((a) => a.id === s.id && a.sha256 === s.sha256),
     )
@@ -171,7 +182,7 @@ export async function verifyResearchPathPublication(
   const draft = ["stage-draft", "stage-revision"].includes(String(input.kind));
   const accepting = input.kind === "stage-review" && input.verdict === "accept";
   if (!draft && !accepting) return;
-  const target = accepting
+  const manuscript = accepting
     ? p.artifacts
         .filter(
           (a) =>
@@ -180,15 +191,33 @@ export async function verifyResearchPathPublication(
             a.role === "lead" &&
             p.fusion?.tasks.some((t) => t.currentArtifactId === a.id),
         )
-        .at(-1)?.pathRecordId
-    : input.pathRecordId;
-  await verifyRecordSources(p, currentResearchPathRecord(p, target));
+        .at(-1)
+    : undefined;
+  for (const id of publicationPathIds(p, accepting ? (manuscript ?? {}) : input))
+    await verifyRecordSources(p, currentResearchPathRecord(p, id));
+}
+
+function publicationPathIds(
+  p: ResearchProject,
+  input: { pathRecordId?: unknown; questionResults?: unknown },
+): unknown[] {
+  const questions = teachingQuestions(p).filter((q) => q.target === "finding");
+  if (!questions.length) return [input.pathRecordId];
+  const results = decodeQuestionResults(input.questionResults);
+  return questions
+    .filter((q) => q.path !== "quantitative" && q.path !== "planned")
+    .map((q) => results.find((row) => row.questionId === q.id)?.recordId);
 }
 
 export function researchPathInstruction(p: ResearchProject): string {
   if (!isNonNumericResearch(p)) return "";
   const common =
-    "本路径不要求CSV、统计运行或数值结果；仍须实读来源、固定范围和具名内容复核。S6中A用path-record(record:{path,scope,approach,limitations,evidence:[{id,sourceId,locatorId,start,end,interpretation}],...})保存可定位分析；来源范围须已由本人source-read实际取得。发布S6/S7/S8稿须带pathRecordId。B独立初判后用path-read(recordId)实读、read当前A稿，再path-review(recordId,artifactId,verdict:supported|limited|revision-required,reason)。导师读取同稿和复核后裁定；新稿重新核查，历史意见不放行新稿。";
+    "非数值子问题使用原文；同题若另有量化子问题，应另取实际数据及运行；仍须实读来源、固定范围和具名内容复核。S6中A用path-record(record:{path,scope,approach,limitations,evidence:[{id,sourceId,locatorId,start,end,interpretation}],...})保存可定位分析；来源范围须已由本人source-read实际取得。发布S6/S7/S8稿须带pathRecordId。B独立初判后用path-read(recordId)实读、read当前A稿，再path-review(recordId,artifactId,verdict:supported|limited|revision-required,reason)。导师读取同稿和复核后裁定；新稿重新核查，历史意见不放行新稿。";
+  if (teachingQuestions(p).some((q) => q.target === "finding"))
+    return (
+      common +
+      " 各子问题分别按自己的path调用path-record，附questionId；以questionResults逐项关联当前记录。综述记录纳排、质量与限制，文本质性记录编码、主题、反例与反思，概念研究记录定义、推导及竞争解释。S7/S8按原证据改写可沿用分析。若试读或实质批评改变对原材料的解释，A可在本阶段对受影响的questionId直接提交完整path-record，记录会链接上版稿件和分析。新稿questionResults使用新版recordId，其他子问题可沿用原记录；B须实读复核新稿。"
+    );
   if (p.path === "review")
     return `${common} 范围明确的综述：record另含review:{inclusionCriteria,qualityAssessment,selectionLimitations}；至少两份已读来源，逐项说明支持与相反材料。S5明确纳排与综合方法，S6完成材料比较和局限，不把有限检索包装为完整系统综述，不编造命中数。`;
   if (p.path === "qualitative")
@@ -211,7 +240,15 @@ export async function applyResearchPathTool(
       instruction: researchPathInstruction(p),
       records: (m3.pathRecords ?? [])
         .filter((r) => r.revision === p.revision)
-        .map((r) => ({ id: r.id, path: r.input.path, taskId: r.taskId, role: r.role, at: r.at })),
+        .map((r) => ({
+          id: r.id,
+          questionId: r.questionId,
+          refines: r.refines,
+          path: r.input.path,
+          taskId: r.taskId,
+          role: r.role,
+          at: r.at,
+        })),
       reviews: (m3.pathReviews ?? []).filter(
         (r) =>
           r.role === role ||
@@ -221,10 +258,44 @@ export async function applyResearchPathTool(
       ),
     };
   if (input.operation === "path-record") {
-    if (role !== "lead" || owner.task.stage !== "analysis")
-      throw new Error("路径分析记录由S6当前A执行任务提交。");
+    if (role !== "lead") throw new Error("路径分析记录由当前主研A提交。");
     const recordInput = decodeResearchPathRecord(input.record);
-    if (recordInput.path !== p.path) throw new Error("分析记录与当前路径不符。");
+    const questions = teachingQuestions(p).filter((q) => q.target === "finding");
+    const question = questions.find((q) => q.id === input.questionId);
+    if (
+      questions.length
+        ? !question || question.path !== recordInput.path
+        : recordInput.path !== p.path
+    )
+      throw new Error("分析记录与当前子问题或路径不符。");
+    let refines: ResearchPathRecord["refines"];
+    if (owner.task.stage !== "analysis") {
+      const stage = owner.task.stage;
+      if (!p.teachingWorkflow || !question || (stage !== "writing" && stage !== "audit"))
+        throw new Error("初次路径分析由S6当前A执行任务提交。");
+      const priorStage = stage === "writing" ? "analysis" : "writing";
+      const manuscriptId =
+        owner.task.currentArtifactId ??
+        p.fusion?.tasks.find((t) => t.id === `v${p.revision}:${priorStage}:lead`)
+          ?.currentArtifactId;
+      const manuscript = p.artifacts.find(
+        (a) => a.id === manuscriptId && a.role === "lead" && a.revision === p.revision,
+      );
+      const binding = manuscript?.questionResults?.find((r) => r.questionId === question.id);
+      if (
+        !manuscript ||
+        !binding ||
+        (input.recordId !== undefined && input.recordId !== binding.recordId)
+      )
+        throw new Error("请从本题当前稿所用的分析记录修订。");
+      const parent = currentResearchPathRecord(p, binding.recordId);
+      await verifyRecordSources(p, parent);
+      if (recordInput.evidence.some((e) => !parent.sources.some((s) => s.id === e.sourceId)))
+        throw new Error(
+          "修订原解释可使用原记录的来源；新增研究材料请通过课题的材料采用与重新分析流程。",
+        );
+      refines = { recordId: parent.id, manuscriptId: manuscript.id };
+    }
     const reads = [];
     const excerpts = [];
     const sources = [];
@@ -262,6 +333,10 @@ export async function applyResearchPathTool(
       sessionId: owner.ref.sessionId,
       at,
       input: recordInput,
+      ...(question
+        ? { questionId: question.id, questionDigest: researchHash(JSON.stringify(question)) }
+        : {}),
+      ...(refines ? { refines } : {}),
       actualReads: reads,
       excerpts,
       sources,
@@ -310,7 +385,8 @@ export async function applyResearchPathTool(
   const producer = p.fusion?.tasks.find((t) => t.id === graphArtifact?.taskId);
   if (
     !artifact ||
-    artifact.pathRecordId !== record.id ||
+    (artifact.pathRecordId !== record.id &&
+      !artifact.questionResults?.some((row) => row.recordId === record.id)) ||
     !producer ||
     producer.currentArtifactId !== artifact.id ||
     producer.inputVersion !== graphArtifact?.taskVersion ||
@@ -360,12 +436,14 @@ export function assertNonNumericPublication(
     role === "lead" &&
     ["stage-draft", "stage-revision"].includes(String(input.kind))
   ) {
-    const record = currentResearchPathRecord(p, input.pathRecordId);
-    if (stage === "analysis" && record.taskId !== `v${p.revision}:analysis:lead`)
-      throw new Error("S6稿必须使用本阶段A的当前路径记录。");
-    const sources = Array.isArray(input.sourceIds) ? input.sourceIds : [];
-    if (record.sources.some((s) => !sources.includes(s.id)))
-      throw new Error("路径稿需列出实际分析所依据的全部来源。");
+    for (const id of publicationPathIds(p, input)) {
+      const record = currentResearchPathRecord(p, id);
+      if (stage === "analysis" && record.taskId !== `v${p.revision}:analysis:lead`)
+        throw new Error("S6稿必须使用本阶段A的当前路径记录。");
+      const sources = Array.isArray(input.sourceIds) ? input.sourceIds : [];
+      if (record.sources.some((s) => !sources.includes(s.id)))
+        throw new Error("路径稿需列出实际分析所依据的全部来源。");
+    }
   }
   if (
     ["analysis", "writing", "audit"].includes(stage ?? "") &&
@@ -383,25 +461,28 @@ export function assertNonNumericPublication(
       .filter((a) => p.fusion?.tasks.some((t) => t.currentArtifactId === a.id))
       .at(-1);
     if (!manuscript) throw new Error("缺少当前路径稿件。");
-    currentResearchPathRecord(p, manuscript.pathRecordId);
-    const review = p.m3?.pathReviews
-      ?.filter(
-        (r) =>
-          r.role === "reviewer" &&
-          r.artifactId === manuscript.id &&
-          r.artifactSha256 === researchHash(manuscript.content),
+    for (const id of publicationPathIds(p, manuscript)) {
+      currentResearchPathRecord(p, id);
+      const review = p.m3?.pathReviews
+        ?.filter(
+          (r) =>
+            r.role === "reviewer" &&
+            r.artifactId === manuscript.id &&
+            r.recordId === id &&
+            r.artifactSha256 === researchHash(manuscript.content),
+        )
+        .at(-1);
+      const attempt = p.fusion?.attempts.find((a) => a.id === review?.attemptId);
+      if (
+        !review ||
+        review.verdict === "revision-required" ||
+        !attempt ||
+        !p.fusion?.tasks.some(
+          (t) => t.id === attempt.taskId && t.inputVersion === attempt.taskVersion,
+        )
       )
-      .at(-1);
-    const attempt = p.fusion?.attempts.find((a) => a.id === review?.attemptId);
-    if (
-      !review ||
-      review.verdict === "revision-required" ||
-      !attempt ||
-      !p.fusion?.tasks.some(
-        (t) => t.id === attempt.taskId && t.inputVersion === attempt.taskVersion,
-      )
-    )
-      throw new Error("非数值路径稿尚无B针对同稿的有效具名复核。");
+        throw new Error("非数值路径稿尚无B针对同稿的有效具名复核。");
+    }
   }
 }
 
@@ -411,14 +492,15 @@ export function nonNumericManuscriptIssues(
 ): string[] {
   const body = artifact.content;
   const issues: string[] = [];
+  const paths = teachingPaths(p);
   if (!/^# /m.test(body) || !/摘要|Abstract/i.test(body) || !/参考文献|References/i.test(body))
     issues.push("需包含题目、摘要及参考文献");
-  if (p.path === "review" && (!/范围|纳入|筛选/.test(body) || !/综合|分歧|反证/.test(body)))
+  if (paths.includes("review") && (!/范围|纳入|筛选/.test(body) || !/综合|分歧|反证/.test(body)))
     issues.push("综述需说明范围、筛选及综合／分歧");
-  if (p.path === "qualitative" && (!/主题|theme/i.test(body) || !/反思|reflexiv/i.test(body)))
+  if (paths.includes("qualitative") && (!/主题|theme/i.test(body) || !/反思|reflexiv/i.test(body)))
     issues.push("质性报告需说明主题和研究者反思");
   if (
-    p.path === "theoretical" &&
+    paths.includes("theoretical") &&
     (!/概念|定义/.test(body) || !/前提|推导|命题/.test(body) || !/竞争|反例|替代/.test(body))
   )
     issues.push("概念稿需说明定义、论证及竞争解释／反例");

@@ -6,7 +6,7 @@ import {
   type LancerModule,
 } from "../../contracts/lancer-modules";
 import { isRetiredLancerZone } from "../../contracts/lancer-zones";
-import { randomUUID } from "node:crypto";
+
 import { decodeLancerWorkflow } from "../../contracts/lancer-workflows";
 import { CYZ_PAPER_MODULE_ID } from "../../contracts/cyz-paper-workflow";
 import {
@@ -17,37 +17,13 @@ import { join } from "node:path";
 import { readJsonWithBackup, writeFileAtomicQueued } from "../persistence/atomic-file-write";
 import {
   DEFAULT_LANCER_ASSISTANTS,
-  validateAssistantAvatar,
   type LancerAction,
-  type LancerAssistant,
   type LancerAssistantsState,
 } from "../../contracts/lancer-assistants";
 
 function decode(value: unknown): LancerAssistantsState {
   const s = value as LancerAssistantsState;
-  if (
-    !s ||
-    s.version !== 1 ||
-    !Array.isArray(s.profiles) ||
-    !s.owners ||
-    typeof s.owners !== "object"
-  )
-    throw new Error("Invalid saved assistants; original file retained");
-  const ids = new Set<string>();
-  for (const p of s.profiles as readonly LancerAssistant[]) {
-    if (
-      !p.id ||
-      ids.has(p.id) ||
-      typeof p.name !== "string" ||
-      !p.name.trim() ||
-      p.name.length > 40
-    )
-      throw new Error("Invalid saved assistant");
-    validateAssistantAvatar(p.avatar);
-    ids.add(p.id);
-  }
-  if (!ids.has(s.defaultId) || Object.values(s.owners).some((id) => !ids.has(id)))
-    throw new Error("Invalid assistant ownership");
+  if (!s || s.version !== 1) throw new Error("Invalid saved workflow settings");
   if (s.workflows) {
     if (typeof s.workflows !== "object" || Array.isArray(s.workflows))
       throw new Error("Invalid workflows");
@@ -67,18 +43,18 @@ function decode(value: unknown): LancerAssistantsState {
   }
   // Read old configurations without rewriting them on startup. The next ordinary
   // save uses the existing atomic writer and retains the previous bytes as backup.
+  const state: LancerAssistantsState = { version: 1, workflows: s.workflows };
   return modules
     ? {
-        ...s,
+        ...state,
         modules: includeResearchGroupModule(
           includeCyzPaperModule(modules.filter((module) => !isRetiredLancerZone(module.id))),
         ),
       }
-    : s;
+    : state;
 }
 
-/** Durable assistant identities, independent of a conversation's model. Serial writes
- * keep concurrent window actions from losing a profile or ownership transfer. */
+/** Module definitions and per-conversation workflows share one queued settings file. */
 export class LancerAssistantStore {
   private state: LancerAssistantsState = structuredClone(DEFAULT_LANCER_ASSISTANTS);
   private queue: Promise<void> = Promise.resolve();
@@ -120,21 +96,12 @@ export class LancerAssistantStore {
     action: Extract<
       LancerAction,
       {
-        kind:
-          | "save-assistant"
-          | "delete-assistant"
-          | "assign"
-          | "save-workflow"
-          | "save-module"
-          | "delete-module";
+        kind: "save-workflow" | "save-module" | "delete-module";
       }
     >,
   ): Promise<LancerAssistantsState> {
     const work = this.queue.then(async () => {
       const next = structuredClone(this.state);
-      let profiles = [...next.profiles];
-      const owners = { ...next.owners };
-      let defaultId = next.defaultId;
       let modules = [...(next.modules ?? DEFAULT_LANCER_MODULES)];
       const workflows = { ...next.workflows };
       if (action.kind === "save-module") {
@@ -152,25 +119,8 @@ export class LancerAssistantStore {
         workflows[`${action.target.workspaceId}:${action.target.sessionId}`] = decodeLancerWorkflow(
           action.workflow,
         );
-      } else if (action.kind === "save-assistant") {
-        if (action.id && !profiles.some((p) => p.id === action.id))
-          throw new Error("助手已不存在。");
-        const profile = { id: action.id ?? randomUUID(), name: action.name, avatar: action.avatar };
-        profiles = action.id
-          ? profiles.map((p) => (p.id === profile.id ? profile : p))
-          : [...profiles, profile];
-      } else if (action.kind === "delete-assistant") {
-        if (action.id === action.transferTo || !profiles.some((p) => p.id === action.transferTo))
-          throw new Error("请选择接收会话的助手。");
-        profiles = profiles.filter((p) => p.id !== action.id);
-        for (const key of Object.keys(owners))
-          if (owners[key] === action.id) owners[key] = action.transferTo;
-        if (defaultId === action.id) defaultId = action.transferTo;
-      } else {
-        if (!profiles.some((p) => p.id === action.assistantId)) throw new Error("助手已不存在。");
-        owners[`${action.target.workspaceId}:${action.target.sessionId}`] = action.assistantId;
       }
-      const saved = decode({ version: 1, profiles, owners, defaultId, workflows, modules });
+      const saved = decode({ version: 1, workflows, modules });
       await writeFileAtomicQueued(this.path, JSON.stringify(saved, null, 2) + "\n", decode);
       this.state = saved;
     });

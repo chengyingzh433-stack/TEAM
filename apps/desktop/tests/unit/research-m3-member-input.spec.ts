@@ -1,3 +1,6 @@
+import { writeFile, rename } from "node:fs/promises";
+import { join } from "node:path";
+import { registerChatAttachments } from "../../electron/research-group/chat-attachments";
 import { expect, test } from "@playwright/test";
 import { sessionKey, type SessionRef } from "@lancer/session-driver";
 import { createConversationOwner } from "../../electron/conversation/app-store-composer";
@@ -533,4 +536,28 @@ test("scope transport failures abort and block other tools while an explicit unm
   expect(await before!({ systemPromptOptions: {} }, context)).toBeUndefined();
   expect(await tool!({ toolName: "read" }, context)).toBeUndefined();
   expect(aborts).toBe(2);
+});
+
+test("a file sent to one researcher can be read in portions only by that member", async () => {
+  const { p, s, ref } = await admittedLeadDraft();
+  const file = join(p.workspacePath, "成员 资料.md");
+  await writeFile(file, "A".repeat(6000) + "第二段末尾");
+  const [attachment] = await registerChatAttachments(
+    [{ id: "draft", kind: "file", fsPath: file, name: "成员 资料.md", mimeType: "text/markdown" }],
+    p.workspacePath,
+    ref.sessionId,
+  );
+  await s.c.submitMemberInput(ref, "先存下地址。", "steer", undefined, [attachment!]);
+  const request = { operation: "attachment-read", attachmentId: attachment!.id };
+  const peer = p.members.find((m) => m.role === "reviewer")!.ref;
+  await expect(s.c.tool(peer, "other-member", request)).rejects.toThrow("无权");
+  const head = (await s.c.tool(ref, "first", request)) as { text: string; nextOffset: number };
+  expect(head.text).toHaveLength(6000);
+  expect(await s.c.tool(ref, "rest", { ...request, offset: head.nextOffset })).toMatchObject({
+    text: expect.stringContaining("第二段末尾"),
+    nextOffset: null,
+  });
+  await rename(file, file + ".old");
+  await writeFile(file, "另一个文件");
+  await expect(s.c.tool(ref, "replacement", request)).rejects.toThrow("替换");
 });

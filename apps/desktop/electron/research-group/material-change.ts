@@ -1,3 +1,4 @@
+import { FUSION_STAGE_IDS } from "../../contracts/research-method";
 import { createHash } from "node:crypto";
 import type { ResearchProject } from "../../contracts/research-group";
 import type { ResearchSource, ResearchDataset } from "../../contracts/research-evidence";
@@ -40,7 +41,12 @@ function context(project: ResearchProject, request: ResearchMaterialChangeReques
       throw new Error("替换必须保持数据/文本用途；改变用途请单独采用并撤回旧材料。");
   }
   const inputIds = [`source:${source.id}`, ...datasets.map((d) => `dataset:${d.id}`)];
-  if (datasets.length) inputIds.push("implementation-material");
+  if (
+    datasets.length &&
+    (!project.teachingWorkflow ||
+      (request.kind === "withdraw" && project.evidence.datasets.length === 1))
+  )
+    inputIds.push("implementation-material");
   for (const id of inputIds)
     if (!project.fusion.adoptedInputs.some((i) => i.inputId === id))
       throw new Error(`材料输入未登记：${id}`);
@@ -52,15 +58,16 @@ export function previewResearchMaterialChange(
 ): ResearchMaterialImpact {
   const request = decodeResearchMaterialChangeRequest(raw);
   const { source, datasets, inputIds, graph, evidence } = context(project, request);
-  const extra = datasets.length
-    ? graph.tasks
-        .filter(
-          (t) =>
-            t.id.startsWith(`v${project.revision}:`) &&
-            ["design", "analysis", "writing", "audit"].includes(t.stage),
-        )
-        .map((t) => t.id)
-    : [];
+  const extra =
+    datasets.length && !project.teachingWorkflow
+      ? graph.tasks
+          .filter(
+            (t) =>
+              t.id.startsWith(`v${project.revision}:`) &&
+              ["design", "analysis", "writing", "audit"].includes(t.stage),
+          )
+          .map((t) => t.id)
+      : [];
   const directTaskIds = graph.tasks
     .filter((t) => t.inputs.some((i) => inputIds.includes(i.inputId)) || extra.includes(t.id))
     .map((t) => t.id);
@@ -75,7 +82,12 @@ export function previewResearchMaterialChange(
     affectedTaskIds: [...affected],
     reusableTaskIds: graph.tasks.filter((t) => !affected.has(t.id)).map((t) => t.id),
     affectedArtifactIds: graph.artifacts.filter((a) => affected.has(a.taskId)).map((a) => a.id),
-    requiresDesignReview: datasets.length > 0,
+    requiresDesignReview: project.teachingWorkflow
+      ? graph.tasks.some(
+          (t) =>
+            t.id.startsWith(`v${project.revision}:`) && t.stage === "design" && affected.has(t.id),
+        )
+      : datasets.length > 0,
     supersedesExport: !!project.finalPaper && affected.size > 0,
   };
   return {
@@ -191,7 +203,11 @@ export function planResearchMaterialChange(
       availability: available ? "available" : "withdrawn",
       actual: available,
       digest: aggregate
-        ? hash(evidence.datasets.map((d) => d.sha256))
+        ? hash(
+            project.teachingWorkflow
+              ? evidence.datasets.length > 0
+              : evidence.datasets.map((d) => d.sha256),
+          )
         : request.kind === "replace"
           ? replacement!.sha256
           : hash({ withdrawn: inputId, changeId: commit.changeId }),
@@ -218,7 +234,23 @@ export function planResearchMaterialChange(
     (next.supersededExports ??= []).push({ files: next.finalPaper, at, reason: request.reason });
     delete next.finalPaper;
   }
-  if (impact.requiresDesignReview) next.currentStage = "design";
+  if (project.teachingWorkflow) {
+    const firstAffected = FUSION_STAGE_IDS.find((stage) =>
+      graph.tasks.some(
+        (t) =>
+          t.id.startsWith(`v${project.revision}:`) &&
+          t.stage === stage &&
+          impact.affectedTaskIds.includes(t.id),
+      ),
+    );
+    if (
+      firstAffected &&
+      (!next.currentStage ||
+        FUSION_STAGE_IDS.indexOf(firstAffected) <
+          FUSION_STAGE_IDS.findIndex((s) => s === next.currentStage))
+    )
+      next.currentStage = firstAffected;
+  } else if (impact.requiresDesignReview) next.currentStage = "design";
   if (impact.affectedTaskIds.length && next.status === "completed") next.status = "paused";
   next.updatedAt = at;
   return {

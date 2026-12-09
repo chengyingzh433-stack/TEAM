@@ -3,6 +3,7 @@ import type { RuntimeSnapshot } from "@lancer/session-driver/runtime-types";
 import type { LancerAction } from "../../../../contracts/lancer-assistants";
 import { DEFAULT_LANCER_MODULES, type LancerModule } from "../../../../contracts/lancer-modules";
 import { moduleStageTitles } from "../../../../contracts/lancer-workflows";
+import { getEffectiveModelRuntime } from "../../settings/model-settings";
 import { buildModelOptions } from "../composer-commands";
 import { WorkflowEditor } from "./workflow-editor";
 import {
@@ -49,7 +50,12 @@ export function ModuleManager({
       ?.getState()
       .then((state) => {
         if (active) {
-          setRuntime(state.runtimeByWorkspace[state.selectedWorkspaceId]);
+          setRuntime(
+            getEffectiveModelRuntime(
+              state,
+              state.workspaces.find((w) => w.id === state.selectedWorkspaceId),
+            ),
+          );
           setResearchConfig(state.researchGroups?.config ?? { knowledgeDir: "" });
         }
       })

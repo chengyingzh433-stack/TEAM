@@ -1,6 +1,6 @@
 import { useResponsiveSidebar } from "./use-responsive-sidebar";
 import { WorkspaceDocumentActions } from "../features/conversation/workspace-document-link";
-import { useAssistantScope } from "../features/conversation/lancer-process/use-assistant-scope";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RuntimeSnapshot } from "@lancer/session-driver/runtime-types";
 import {
@@ -379,19 +379,14 @@ export default function App() {
     () => (snapshot ? buildThreadSidebarModel(snapshot) : undefined),
     [snapshot],
   );
-  const {
-    assistants,
-    assistantId,
-    threads: assistantThreads,
-    archivedSessions,
-    selectAssistant,
-  } = useAssistantScope(
-    snapshot,
-    threadSidebarModel?.recencyOrder,
-    workbenchTarget,
-    (target) => selectThreadRef.current(target),
-    setSnapshot,
-  );
+  const assistants = snapshot?.assistants;
+  const projectThreads = threadSidebarModel?.projectOrder ?? [];
+  const archivedSessions = threadSidebarModel?.archivedThreads.map(({ workspaceId, session }) => ({
+    id: `${workspaceId}:${session.id}`,
+    workspaceId,
+    sessionId: session.id,
+    title: session.title,
+  }));
   const {
     trajectory: sessionTrajectory,
     highlightedId: highlightedTimelineId,
@@ -400,7 +395,7 @@ export default function App() {
   } = useLancerTrajectory({
     target: workbenchTarget,
     title: displayedSessionTitle,
-    threads: assistantThreads,
+    threads: projectThreads,
     children: snapshot?.orchestrationChildren,
     rows: timelineRows,
     transcriptReady: Boolean(selectedTranscriptForSession),
@@ -575,7 +570,6 @@ export default function App() {
   });
   const [newThreadZone, setNewThreadZone] = useState<string | undefined>();
   const newThread = useNewThreadController({
-    assistantId,
     lancerZone: newThreadZone ?? "chat",
     api,
     snapshot,
@@ -714,6 +708,10 @@ export default function App() {
         })
       : undefined;
   const selectedRootWorkspaceId = selectedWorkspace?.rootWorkspaceId ?? selectedWorkspace?.id;
+  const openConversation = (workspaceId?: string, zone = "chat") => {
+    setNewThreadZone(zone);
+    newThread.openSurface(workspaceId);
+  };
   const commands = useDesktopCommands({
     onToggleCompactSidebar: responsiveSidebar.toggle,
     api,
@@ -733,7 +731,7 @@ export default function App() {
     sidePanelVisible,
     selectedToolId,
     extensionViews: extensionViews.views,
-    openNewThread: newThread.openSurface,
+    openNewThread: openConversation,
     openSettings,
     openSkills,
     openExtensions,
@@ -742,6 +740,7 @@ export default function App() {
 
   useEffect(() => {
     const removeWorkspacePickedListener = window.piApp?.onWorkspacePicked?.((workspaceId) => {
+      setNewThreadZone("chat");
       newThread.setPendingWorkspaceId(workspaceId);
       newThread.resetSurface();
     });
@@ -977,7 +976,7 @@ export default function App() {
       onOpen={() => setScheduledEditor({ mode: "edit", taskId: scheduledBinding.id })}
     />
   ) : null;
-  const chatAssistant = assistants.profiles.find((profile) => profile.id === assistantId);
+
   const composerPanel = selectedSession ? (
     doubao.enabled ? (
       <DoubaoAppComposer bridge={doubao} />
@@ -1137,16 +1136,15 @@ export default function App() {
           onCloseSidebar={responsiveSidebar.close}
           threadMenu={threadMenu}
           threadShortcutOrderRef={threadShortcutOrderRef}
-          onSelectAssistant={selectAssistant}
           input={{
-            threads: assistantThreads,
+            threads: projectThreads,
             sidebarCollapsed: responsiveSidebar.collapsed,
             archivedSessions,
             assistants,
+            projects: threadSidebarModel?.folders,
             researchGroups: snapshot.researchGroups,
             newThreadZone: isNewThread ? newThreadZone : undefined,
             runtime: isNewThread ? newThread.runtime : selectedModelRuntime,
-            assistantId,
             workspaceId: surfaceWorkspace.id,
             children: snapshot.orchestrationChildren,
             selectedSessionId: isNewThread ? "new-thread" : selectedSession!.id,
@@ -1170,7 +1168,7 @@ export default function App() {
             isNewThread ? (
               <div className="process-new-thread-blank" />
             ) : doubao.enabled ? (
-              <DoubaoAppTranscript bridge={doubao} assistant={chatAssistant} />
+              <DoubaoAppTranscript bridge={doubao} />
             ) : undefined
           }
           composer={
@@ -1216,10 +1214,12 @@ export default function App() {
           highlightedId={highlightedTimelineId}
           onSelectNode={handleTrajectoryNodeSelect}
           onSelectThread={handleSelectSession}
-          onNewThread={(zone) => {
-            setNewThreadZone(zone);
-            newThread.openSurface(surfaceWorkspace.id);
-          }}
+          onNewThread={(zone, projectId) =>
+            openConversation(
+              projectId ?? surfaceWorkspace.rootWorkspaceId ?? surfaceWorkspace.id,
+              zone,
+            )
+          }
           onOpenTools={() => openSettings(surfaceWorkspace.rootWorkspaceId ?? surfaceWorkspace.id)}
           onTogglePanel={commands.toggleSidePanel}
           threadSearch={threadSearch}
@@ -1258,10 +1258,9 @@ export default function App() {
             api={api}
             setSnapshot={setSnapshot}
             updateSnapshot={updateSnapshot}
-            onNewThread={(workspaceId) =>
-              newThread.openSurface(
-                workspaceId ?? selectedWorkspace?.rootWorkspaceId ?? selectedWorkspace?.id,
-              )
+            modules={snapshot.assistants?.modules}
+            onNewThread={(workspaceId, zone) =>
+              openConversation(workspaceId ?? selectedRootWorkspaceId, zone)
             }
             onSetActiveView={setActiveView}
             onOpenSkills={openSkills}
@@ -1364,7 +1363,7 @@ export default function App() {
                           />
                         ) : null}
                         {doubao.enabled ? (
-                          <DoubaoAppTranscript bridge={doubao} assistant={chatAssistant} />
+                          <DoubaoAppTranscript bridge={doubao} />
                         ) : (
                           <ConversationTimeline
                             key={selectedSessionKey}
@@ -1405,9 +1404,7 @@ export default function App() {
             ) : (
               <ThreadEmptySurface
                 workspace={selectedWorkspace}
-                onNewThread={() =>
-                  newThread.openSurface(selectedWorkspace?.rootWorkspaceId ?? selectedWorkspace?.id)
-                }
+                onNewThread={() => openConversation(selectedRootWorkspaceId)}
               />
             )}
           </>

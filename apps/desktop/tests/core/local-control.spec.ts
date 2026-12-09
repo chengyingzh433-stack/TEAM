@@ -118,7 +118,7 @@ test("lancer-ctl drives existing Electron session, queues/steers, respects appro
     await waitForWorkspaceByPath(window, workspacePath);
     await window
       .locator(".shell-sidebar")
-      .getByRole("button", { name: "New thread", exact: true })
+      .getByRole("button", { name: "新建对话", exact: true })
       .click();
     await window.getByLabel("New thread prompt", { exact: true }).fill("fixture initial");
     await window.getByRole("button", { name: "Start thread", exact: true }).click();

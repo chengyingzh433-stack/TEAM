@@ -1,3 +1,4 @@
+import { setResearchMemberBudget } from "../helpers/research-member-budget";
 import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import {
@@ -5,7 +6,7 @@ import {
   RESEARCH_ROLE_LABELS,
   type ResearchProject,
 } from "../../contracts/research-group";
-import { getDesktopState, openNewThread } from "../helpers/electron-app";
+import { getDesktopState } from "../helpers/electron-app";
 import { setupResearchFusionRecoveryFixture } from "../helpers/research-fusion-recovery-provider";
 
 // AC05/06 E: real Electron controls + Pi native runs/tools with a deterministic local provider.
@@ -25,8 +26,7 @@ test("published material survives a native failure, local retry and multi-run pa
     await harness.electronApp.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setSize(1480, 1000),
     );
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
-    await openNewThread(page);
+    await page.getByRole("button", { name: "新建研究课题", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "配置课题组阶段与模型", exact: true });
     await editor.getByLabel("课程知识库目录", { exact: true }).fill(fixture.kb);
     await editor.getByLabel("研究材料目录", { exact: true }).fill(fixture.materials);
@@ -34,7 +34,8 @@ test("published material survives a native failure, local retry and multi-run pa
     await editor.getByLabel("研究入口", { exact: true }).selectOption("idea");
     await editor.getByLabel("本轮研究目标", { exact: true }).selectOption("question");
     await editor.getByLabel("研究路径", { exact: true }).selectOption("quantitative");
-    await editor.getByLabel("成员 Token 上限", { exact: true }).fill("500000");
+    await setResearchMemberBudget(editor, "500000");
+    await editor.locator("summary").filter({ hasText: "按阶段例外设置" }).click();
     for (const role of RESEARCH_ROLES) {
       await editor
         .getByLabel(`阶段 2 ${RESEARCH_ROLE_LABELS[role]}模型`, { exact: true })
@@ -208,7 +209,6 @@ test("published material survives a native failure, local retry and multi-run pa
     expect((await fixture.readJournal()).filter((event) => event.type === "request")).toEqual(
       requestsBeforeRestart,
     );
-    await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
     await page
       .locator(`.research-project[data-project-id="${restarted.id}"] .research-project__name`)
       .click();

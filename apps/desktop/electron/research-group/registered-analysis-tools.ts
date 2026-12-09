@@ -5,6 +5,7 @@ import type { ResearchProject, ResearchRole } from "../../contracts/research-gro
 import type { RegisteredResearchAnalysisRun } from "../../contracts/research-analysis-registry";
 import { decodeRegisteredResearchAnalysisPlan } from "../../contracts/research-analysis-registry";
 import type { ResearchAnalysisRun } from "../../contracts/research-evidence";
+import { regressionErrorDefinitions, RESEARCH_ANALYSIS_ENGINE } from "./analysis";
 import {
   createResearchAnalysisRegistry,
   executeRegisteredResearchAnalysis,
@@ -54,6 +55,9 @@ function assertCurrentAnalysisToolAttempt(p: ResearchProject, role: ResearchRole
 }
 const runView = (run: RegisteredResearchAnalysisRun) => ({
   ...run,
+  ...(run.spec.method === "ols"
+    ? { outputDefinitions: regressionErrorDefinitions(run.engine) }
+    : {}),
   sample: {
     ...run.sample,
     selectedSourceLines: run.sample.selectedSourceLines.slice(0, 100),
@@ -209,6 +213,8 @@ export function registeredAnalysisStatus(p: ResearchProject, role?: ResearchRole
     : original;
   return {
     activePlans: p.activeAnalysisPlans ?? [],
+    executionEngine: RESEARCH_ANALYSIS_ENGINE,
+    olsOutputDefinitions: regressionErrorDefinitions(RESEARCH_ANALYSIS_ENGINE),
     plans: registry.plans,
     report: researchAnalysisRegistryReport(registry, p.evidence?.datasets ?? []),
     runs: registry.runs.map((run) => ({
@@ -217,6 +223,7 @@ export function registeredAnalysisStatus(p: ResearchProject, role?: ResearchRole
       planVersion: run.planVersion,
       actor: run.actor,
       at: run.at,
+      engine: run.engine,
       verification: run.verification,
       resultSha256: run.resultSha256,
       current: !!p.analyses?.some(

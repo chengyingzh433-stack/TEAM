@@ -185,6 +185,30 @@ test("a fresh explicit authorization cannot inherit the same-body broad authoriz
   ).toThrow();
 });
 
+test("a blocked target cannot be relabeled unchanged using a different model-chosen baseline", () => {
+  const f = fixture();
+  const earlier = f.publish("lead", "stage-revision", BASE + "\n\n实测人数 n=90。");
+  const target = f.publish("lead", "stage-revision", earlier.content);
+  f.register(target);
+  const failed = f.p.languageRevisions!.at(-1)!;
+  expect(
+    f.tool("lead", { operation: "language-check", languageRevisionId: failed.id }),
+  ).toMatchObject({
+    status: "blocked",
+    recovery: { publishFields: { languageBaselineId: f.baseline.id, refs: [target.id] } },
+  });
+  expect(() => f.register(target, undefined, earlier)).toThrow("已固定改写基线");
+  expect(f.p.languageScopes).toHaveLength(1);
+  expect(f.p.languageRevisions).toEqual([failed]);
+  const repaired = f.publish("lead", "stage-revision", f.baseline.content);
+  f.register(repaired);
+  const current = f.p.languageRevisions!.at(-1)!;
+  expect(
+    f.tool("lead", { operation: "language-check", languageRevisionId: current.id }),
+  ).toMatchObject({ status: "unchanged" });
+  expect(f.p.languageRevisions![0]!.target.body).toBe(target.content);
+});
+
 test("granting language work on a completed project must reject clearly or create schedulable continuation", async ({}, testInfo) => {
   const f = fixture(),
     directory = await mkdtemp(join(tmpdir(), "independent-language-grant-"));

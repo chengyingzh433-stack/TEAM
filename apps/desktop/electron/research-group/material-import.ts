@@ -1,11 +1,12 @@
+import { constants } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
-import { basename, extname, isAbsolute, join, relative } from "node:path";
+import { basename, extname, isAbsolute, join, posix, relative } from "node:path";
 import { unzipSync } from "fflate";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 
-const MAX_FILE = 40_000_000;
+export const MAX_MATERIAL_BYTES = 40_000_000;
 const MAX_TEXT = 8_000_000;
 const PARSER_VERSION = "lancer-materials/2";
 const hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
@@ -98,15 +99,16 @@ function content(node: XmlNode): string {
   if (["w:tab", "w:br"].includes(node.tag)) return node.tag === "w:tab" ? "\t" : "\n";
   return node.text + node.children.map(content).join("");
 }
-function archive(bytes: Uint8Array): Record<string, Uint8Array> {
+function archive(bytes: Uint8Array, nonemptyMembers?: Set<string>): Record<string, Uint8Array> {
   let expanded = 0;
   return unzipSync(bytes, {
     filter: (entry) => {
       expanded += entry.originalSize;
-      if (entry.originalSize > MAX_TEXT || expanded > MAX_FILE * 2)
+      if (entry.originalSize > MAX_TEXT || expanded > MAX_MATERIAL_BYTES * 2)
         throw new Error("文档展开大小超过安全上限。");
       if (entry.name.startsWith("/") || entry.name.split("/").includes(".."))
         throw new Error("文档包含越界路径。");
+      if (entry.originalSize > 0) nonemptyMembers?.add(entry.name);
       return entry.name.endsWith(".xml") || entry.name.endsWith(".rels");
     },
   });
@@ -202,11 +204,105 @@ function delimited(input: string, delimiter: string): { rows: string[][]; lines:
   return { rows, lines };
 }
 export { delimited as parseResearchDelimitedText };
-function parseDocx(bytes: Uint8Array, result: ImportedResearchMaterial): void {
-  const entries = archive(bytes),
+function readDocxBody(bytes: Uint8Array, nonemptyMembers?: Set<string>) {
+  const entries = archive(bytes, nonemptyMembers),
     nodes = xml(required(entries, "word/document.xml"));
   const body = descendants(nodes, "w:body")[0];
   if (!body) throw new Error("DOCX 缺少正文。");
+  return { entries, nodes, body };
+}
+
+/** Review only the ZIP's part names and XML. Never decode image bytes or follow a relationship outside the package. */
+function wordDrawingState(body: XmlNode, rels: Uint8Array | undefined, members: Set<string>) {
+  const graphics = [
+    ...descendants(body.children, "w:drawing"),
+    ...descendants(body.children, "w:pict"),
+  ];
+  if (!graphics.length) return "none" as const;
+  const relationships = new Map(
+    (rels ? descendants(xml(rels), "Relationship") : []).map(({ attributes }) => [
+      attributes.Id,
+      attributes,
+    ]),
+  );
+  let missing = false;
+  for (const graphic of graphics) {
+    const sources = [
+      ...descendants(graphic.children, "a:blip"),
+      ...descendants(graphic.children, "v:imagedata"),
+    ];
+    if (!sources.length) {
+      if (graphic.children.length) return "object" as const; // Native vector drawings need no image part.
+      missing = true;
+    }
+    for (const { attributes } of sources) {
+      const relation = relationships.get(
+        attributes["r:embed"] ?? attributes["r:id"] ?? attributes["o:relid"],
+      );
+      if (
+        (attributes["r:link"] && !attributes["r:embed"]) ||
+        relation?.TargetMode === "External" ||
+        attributes.src
+      )
+        continue;
+      const target = relation?.Target;
+      if (target) {
+        let part: string;
+        try {
+          part = decodeURIComponent(target);
+        } catch {
+          part = target;
+        }
+        if (
+          members.has(
+            posix.normalize(part.startsWith("/") ? part.slice(1) : posix.join("word", part)),
+          )
+        )
+          return "object" as const;
+      }
+      missing = true;
+    }
+  }
+  return missing ? ("missing" as const) : ("linked" as const);
+}
+
+/** Body paragraphs use the same numbering as imported materials, excluding table cells. */
+export function readDocxReviewBody(bytes: Uint8Array) {
+  const nonemptyMembers = new Set<string>();
+  const { entries, body } = readDocxBody(bytes, nonemptyMembers);
+  const exampleStyle = /code|verbatim|quote|代码|引用|引文/i;
+  const paragraphs = body.children
+    .filter((node) => node.tag === "w:p")
+    .map((node) => {
+      const style = descendants(node.children, "w:pStyle")[0]?.attributes["w:val"] ?? "";
+      const prose = node.children.filter(
+        (child) =>
+          child.tag !== "w:hyperlink" &&
+          child.tag !== "w:del" &&
+          !descendants(child.children, "w:rStyle").some((run) =>
+            exampleStyle.test(run.attributes["w:val"] ?? ""),
+          ),
+      );
+      return {
+        text: exampleStyle.test(style)
+          ? ""
+          : prose
+              .map(content)
+              .join("")
+              .replace(/[\r\n]+/g, " "),
+        heading: /^(?:heading|title|标题)/i.test(style),
+      };
+    });
+  return {
+    paragraphs,
+    graphic: wordDrawingState(body, entries["word/_rels/document.xml.rels"], nonemptyMembers),
+  };
+}
+
+export { decodeText as decodeMaterialText };
+
+function parseDocx(bytes: Uint8Array, result: ParsedContents): void {
+  const { entries, nodes, body } = readDocxBody(bytes);
   let paragraph = 0,
     tableIndex = 0;
   for (const node of body.children) {
@@ -255,7 +351,7 @@ function parseDocx(bytes: Uint8Array, result: ImportedResearchMaterial): void {
 function parseXlsx(
   bytes: Uint8Array,
   request: MaterialImportRequest,
-  result: ImportedResearchMaterial,
+  result: ParsedContents,
 ): void {
   const entries = archive(bytes);
   const workbook = xml(required(entries, "xl/workbook.xml"));
@@ -342,7 +438,7 @@ function parseXlsx(
     "XLSX 保留原始单元格值；日期、百分比等显示样式未转换，选择工作表及表头并核实取值后才能用于分析。",
   );
 }
-async function parsePdf(bytes: Uint8Array, result: ImportedResearchMaterial): Promise<void> {
+async function parsePdf(bytes: Uint8Array, result: ParsedContents): Promise<void> {
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const loading = getDocument({
     data: new Uint8Array(bytes),
@@ -385,6 +481,61 @@ async function writeImmutable(file: string, data: string | Uint8Array): Promise<
   }
 }
 
+type ParsedContents = Pick<
+  ImportedResearchMaterial,
+  "status" | "locations" | "tables" | "warnings" | "error"
+>;
+
+export async function parseMaterialContents(
+  bytes: Uint8Array,
+  extension: string,
+  request: MaterialImportRequest,
+  name: string,
+): Promise<ParsedContents> {
+  const result: ParsedContents = { status: "ready", locations: [], tables: [], warnings: [] };
+  try {
+    if ([".txt", ".md", ".markdown", ".json"].includes(extension))
+      result.locations = decodeText(bytes, request.encoding)
+        .split(/\r\n|\n|\r/)
+        .map((text, i) => ({ kind: "line", locator: `line:${i + 1}`, text }));
+    else if ([".csv", ".tsv"].includes(extension)) {
+      const input = decodeText(bytes, request.encoding),
+        delimiter = request.delimiter ?? (extension === ".tsv" ? "\t" : ",");
+      const { rows, lines } = delimited(input, delimiter);
+      result.tables = [
+        table(
+          name,
+          rows,
+          lines.map((line) => `line:${line}`),
+          request.headerRow ?? 1,
+        ),
+      ];
+      result.locations = rows.map((row, i) => ({
+        kind: "line",
+        locator: `line:${lines[i]}`,
+        text: row.join(delimiter),
+      }));
+    } else if (extension === ".docx") parseDocx(bytes, result);
+    else if (extension === ".xlsx") parseXlsx(bytes, request, result);
+    else if (extension === ".pdf") await parsePdf(bytes, result);
+    else {
+      result.status = "needs-parsing";
+      result.warnings.push("此格式需要 OCR 或可定位提取文本；原件已保存，尚不可作为已读正文。");
+    }
+    if (result.locations.reduce((sum, location) => sum + location.text.length, 0) > MAX_TEXT)
+      throw new Error("提取文本超过 800 万字符上限。");
+    if (
+      result.status === "ready" &&
+      (result.warnings.length || result.tables.some((preview) => preview.errors.length))
+    )
+      result.status = "partial";
+    if (!result.locations.some((location) => location.text.trim())) result.status = "needs-parsing";
+  } catch (error) {
+    result.status = "failed";
+    result.error = error instanceof Error ? error.message : String(error);
+  }
+  return result;
+}
 async function safeDirectory(parent: string, child: string): Promise<string> {
   const target = join(parent, child);
   await mkdir(target, { recursive: true });
@@ -394,17 +545,46 @@ async function safeDirectory(parent: string, child: string): Promise<string> {
     throw new Error("材料存储目录不能通过链接越界。");
   return actual;
 }
+type FileIdentity = { device: string; inode: string };
+export async function readMaterialBytes(file: string, identity?: FileIdentity) {
+  const handle = await open(
+    identity ? file : await realpath(file),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  ).catch(() => {
+    throw Error("附件已移动或无法打开，请重新发送。");
+  });
+  try {
+    const info = await handle.stat({ bigint: true });
+    if (
+      !info.isFile() ||
+      (identity &&
+        (info.dev.toString() !== identity.device || info.ino.toString() !== identity.inode))
+    )
+      throw Error("原附件已被替换，请重新发送。");
+    if (info.size > BigInt(MAX_MATERIAL_BYTES))
+      throw Error("已登记地址；按需预览支持 40 MB 以内的文件。");
+    // Bound even a file growing while it is being read.
+    const bytes = Buffer.alloc(Number(info.size));
+    let pos = 0;
+    while (pos < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, pos, bytes.length - pos, pos);
+      if (!bytesRead) break;
+      pos += bytesRead;
+    }
+    const after = await handle.stat({ bigint: true });
+    if (pos !== bytes.length || info.size !== after.size || info.mtimeNs !== after.mtimeNs)
+      throw Error("附件正在修改，请稍后再读。");
+    return bytes;
+  } finally {
+    await handle.close();
+  }
+}
 async function importOne(
   directory: string,
-  request: MaterialImportRequest,
+  request: MaterialImportRequest & { identity?: FileIdentity },
   context?: { name: string; recovery: MaterialRecoveryRecord },
 ): Promise<ImportedResearchMaterial> {
-  const source = await realpath(request.file),
-    info = await stat(source);
-  if (!info.isFile() || info.size > MAX_FILE)
-    throw new Error("请选择不超过 40 MB 的普通材料文件。");
-  const bytes = await readFile(source);
-  if (bytes.length > MAX_FILE) throw new Error("材料超过 40 MB 上限。");
+  const bytes = await readMaterialBytes(request.file, request.identity);
   const sha256 = hash(bytes),
     extension = extname(context?.name ?? request.file).toLowerCase();
   const originals = await safeDirectory(directory, "originals"),
@@ -449,47 +629,7 @@ async function importOne(
     }),
     ...(context ? { recovery: context.recovery } : {}),
   };
-  try {
-    if ([".txt", ".md", ".markdown", ".json"].includes(extension))
-      result.locations = decodeText(bytes, request.encoding)
-        .split(/\r\n|\n|\r/)
-        .map((text, i) => ({ kind: "line", locator: `line:${i + 1}`, text }));
-    else if ([".csv", ".tsv"].includes(extension)) {
-      const input = decodeText(bytes, request.encoding),
-        delimiter = request.delimiter ?? (extension === ".tsv" ? "\t" : ",");
-      const { rows, lines } = delimited(input, delimiter);
-      result.tables = [
-        table(
-          result.name,
-          rows,
-          lines.map((line) => `line:${line}`),
-          request.headerRow ?? 1,
-        ),
-      ];
-      result.locations = rows.map((row, i) => ({
-        kind: "line",
-        locator: `line:${lines[i]}`,
-        text: row.join(delimiter),
-      }));
-    } else if (extension === ".docx") parseDocx(bytes, result);
-    else if (extension === ".xlsx") parseXlsx(bytes, request, result);
-    else if (extension === ".pdf") await parsePdf(bytes, result);
-    else {
-      result.status = "needs-parsing";
-      result.warnings.push("此格式需要 OCR 或可定位提取文本；原件已保存，尚不可作为已读正文。");
-    }
-    if (result.locations.reduce((sum, location) => sum + location.text.length, 0) > MAX_TEXT)
-      throw new Error("提取文本超过 800 万字符上限。");
-    if (
-      result.status === "ready" &&
-      (result.warnings.length || result.tables.some((preview) => preview.errors.length))
-    )
-      result.status = "partial";
-    if (!result.locations.some((location) => location.text.trim())) result.status = "needs-parsing";
-  } catch (error) {
-    result.status = "failed";
-    result.error = error instanceof Error ? error.message : String(error);
-  }
+  Object.assign(result, await parseMaterialContents(bytes, extension, request, result.name));
   await writeImmutable(parsed, JSON.stringify(result, null, 2));
   return result;
 }
@@ -497,7 +637,7 @@ async function importOne(
 /** Main-process boundary: only pass paths chosen by the user, never arbitrary renderer paths. */
 export async function importResearchMaterials(
   directory: string,
-  requests: readonly MaterialImportRequest[],
+  requests: readonly (MaterialImportRequest & { identity?: FileIdentity })[],
 ): Promise<MaterialImportResult[]> {
   if (requests.length > 100) throw new Error("每批最多导入 100 份材料。");
   await mkdir(directory, { recursive: true });

@@ -102,15 +102,13 @@ test("Ctrl-Tab switches threads in most-recently-used order and keeps it across 
 
     // Archived threads leave the list.
     const threadTwoRow = window
-      .locator('[data-testid="lancer-zone-sidebar"] > .session-row')
+      .locator(".team-project .session-row")
       .filter({ hasText: "Thread two" })
       .first();
     await threadTwoRow.hover();
     await threadTwoRow.getByLabel("Archive Thread two").click();
     await expect(
-      window
-        .locator('[data-testid="lancer-zone-sidebar"] > .session-row')
-        .filter({ hasText: "Thread two" }),
+      window.locator(".team-project .session-row").filter({ hasText: "Thread two" }),
     ).toHaveCount(0);
     await expect(threadTitle(window)).toHaveText("Thread three");
     await window.keyboard.down("Control");

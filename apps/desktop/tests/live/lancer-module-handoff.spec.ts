@@ -1,3 +1,7 @@
+import { openOptionalTemplates } from "../helpers/sidebar-templates";
+import { DEFAULT_LANCER_MODULES } from "../../contracts/lancer-modules";
+import { DEFAULT_LANCER_ASSISTANTS } from "../../contracts/lancer-assistants";
+import { moduleStageTitles } from "../../contracts/lancer-workflows";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -23,6 +27,22 @@ test("real models hand off a module conversation without losing its context", as
   await writeFile(
     join(profile, "ui-state.json"),
     JSON.stringify({ language: "en", themeMode: "light" }),
+  );
+  await writeFile(
+    join(profile, "assistants.json"),
+    JSON.stringify({
+      ...DEFAULT_LANCER_ASSISTANTS,
+      modules: [
+        ...DEFAULT_LANCER_MODULES,
+        {
+          id: "module-handoff",
+          label: "论文交接",
+          description: "",
+          color: "#225588",
+          workflow: { steps: moduleStageTitles("paper").map((title) => ({ title })) },
+        },
+      ],
+    }),
   );
   const skillDir = join(workspace, ".agents", "skills", "handoff-proof");
   await mkdir(skillDir, { recursive: true });
@@ -52,7 +72,8 @@ test("real models hand off a module conversation without losing its context", as
     expect(doctor.testMode).toBeNull();
     expect(doctor.testHooks).toBe(false);
     expect(doctor.visible).toBe(true);
-    await page.getByRole("button", { name: "论文查询", exact: true }).click();
+    await openOptionalTemplates(page);
+    await page.getByRole("button", { name: "论文交接", exact: true }).click();
     await openNewThread(page);
     await page
       .getByLabel("New thread prompt")

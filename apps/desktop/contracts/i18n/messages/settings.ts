@@ -2,6 +2,18 @@ import { defineMessages } from "../define";
 
 export const settingsMessages = defineMessages(
   {
+    "settings.piUpdate.group": "Pi updates",
+    "settings.piUpdate.version": "Current Pi version · {version}",
+    "settings.piUpdate.check": "Check for Pi updates",
+    "settings.piUpdate.install": "Download and install",
+    "settings.piUpdate.auto": "Automatically update Pi",
+    "settings.piUpdate.description":
+      "Check daily and download verified updates in the background. Restart TEAM to use the new version.",
+    "settings.piUpdate.pending": "Pi {version} is ready. Restart TEAM to use it.",
+    "settings.piUpdate.busy": "Checking or preparing the update…",
+    "settings.piUpdate.upToDate": "You have the latest stable version.",
+    "settings.piUpdate.latest": "Latest stable release · {version}",
+    "settings.piUpdate.source": "Check the official stable release on npm.",
     "settings.group.app": "App",
     "settings.group.agent": "Agent",
     "settings.group.customize": "Customize",
@@ -191,6 +203,17 @@ export const settingsMessages = defineMessages(
       "Your saved default ({model}) is no longer available. Choose a model for this thread, then open Settings > Models to update it.",
   },
   {
+    "settings.piUpdate.group": "Pi 更新",
+    "settings.piUpdate.version": "当前 Pi 版本　{version}",
+    "settings.piUpdate.check": "检查 Pi 更新",
+    "settings.piUpdate.install": "下载并安装",
+    "settings.piUpdate.auto": "自动更新 Pi",
+    "settings.piUpdate.description": "每天检查一次，后台下载并验证新版。下次正常启动 TEAM 时生效。",
+    "settings.piUpdate.pending": "Pi {version} 已就绪，下次正常启动 TEAM 时生效。",
+    "settings.piUpdate.busy": "正在检查或准备更新…",
+    "settings.piUpdate.upToDate": "当前已是最新稳定版。",
+    "settings.piUpdate.latest": "官方最新稳定版 {version}",
+    "settings.piUpdate.source": "从官方 npm 检查稳定版。",
     "settings.group.app": "应用",
     "settings.group.agent": "智能体",
     "settings.group.customize": "自定义",

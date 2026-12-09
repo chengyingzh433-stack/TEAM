@@ -1,3 +1,8 @@
+import {
+  compactBeforeManagedPrompt,
+  installSessionContextPolicy,
+  type SessionContextPolicy,
+} from "./session-context-policy.js";
 import { toolUpdateText } from "./tool-update-text.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { access, realpath, stat, unlink } from "node:fs/promises";
@@ -168,6 +173,7 @@ export interface PiSdkDriverOptions {
   readonly desktopExtensions?: PiDesktopExtensionObserver;
   readonly onTurnCaptureBoundary?: import("@lancer/session-driver").TurnCaptureObserver;
   readonly turnCaptureTimeoutMs?: number;
+  readonly getSessionContextPolicy?: (ref: SessionRef) => SessionContextPolicy | undefined;
   readonly generateThreadTitleOverride?: (
     workspace: WorkspaceRef,
     options: import("./thread-title-generator.js").GenerateThreadTitleOptions,
@@ -259,6 +265,7 @@ export class SessionSupervisor {
   private readonly builtinExtensions: readonly InlineExtension[];
   private readonly desktopExtensions: PiDesktopExtensionObserver | undefined;
   private readonly onTurnCaptureBoundary: PiSdkDriverOptions["onTurnCaptureBoundary"];
+  private readonly getSessionContextPolicy: PiSdkDriverOptions["getSessionContextPolicy"];
   private readonly turnCaptureTimeoutMs: number | undefined;
   private readonly records = new Map<string, ManagedSessionRecord>();
   private readonly eventListenerContext = new AsyncLocalStorage<
@@ -291,6 +298,7 @@ export class SessionSupervisor {
     ];
     this.desktopExtensions = options.desktopExtensions;
     this.onTurnCaptureBoundary = options.onTurnCaptureBoundary;
+    this.getSessionContextPolicy = options.getSessionContextPolicy;
     this.turnCaptureTimeoutMs = options.turnCaptureTimeoutMs;
     this.agentDir = options.agentDir;
   }
@@ -1055,6 +1063,12 @@ export class SessionSupervisor {
         });
       } else {
         try {
+          const policy = this.getSessionContextPolicy?.(record.ref);
+          if (policy)
+            await compactBeforeManagedPrompt(session, policy, {
+              role: "user",
+              content: [{ type: "text", text: promptText }, ...(images ?? [])],
+            });
           await session.prompt(promptText, {
             ...(images && images.length > 0 ? { images } : {}),
             ...(input.deliverAs ? { streamingBehavior: input.deliverAs } : {}),
@@ -1682,6 +1696,8 @@ export class SessionSupervisor {
     }
 
     record.session = session;
+    if (this.getSessionContextPolicy)
+      installSessionContextPolicy(session, () => this.getSessionContextPolicy?.(record.ref));
     record.sessionFile = session.sessionFile ?? session.sessionManager.getSessionFile();
     record.unsubscribeAgent?.();
     record.unsubscribeAgent = session.subscribe((event) => {
@@ -2568,6 +2584,7 @@ export class SessionSupervisor {
       record.usage = readSessionUsage(
         session,
         provider ? this.planLimitsByProvider.get(provider) : undefined,
+        this.getSessionContextPolicy?.(record.ref),
       );
     } catch (error) {
       console.warn("[pi-sdk-driver] reading session usage failed", error);

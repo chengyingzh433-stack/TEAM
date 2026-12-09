@@ -9,7 +9,11 @@ import {
   type ResearchAnalysisRegistry,
   type ResearchAnalysisSampleAudit,
 } from "../../contracts/research-analysis-registry";
-import { calculateResearchData, RESEARCH_ANALYSIS_ENGINE } from "./analysis";
+import {
+  calculateResearchData,
+  isResearchAnalysisEngine,
+  RESEARCH_ANALYSIS_ENGINE,
+} from "./analysis";
 import { parseResearchDelimitedText } from "./material-import";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -27,7 +31,10 @@ const missing = (value: string) => !value.trim() || /^(NA|N\/A|null)$/i.test(val
 const latest = (registry: ResearchAnalysisRegistry, id: string) =>
   registry.plans.filter((plan) => plan.id === id).at(-1);
 
-export function researchAnalysisCapability(plan: RegisteredResearchAnalysisPlan): {
+export function researchAnalysisCapability(
+  plan: RegisteredResearchAnalysisPlan,
+  engine: string = RESEARCH_ANALYSIS_ENGINE,
+): {
   supported: boolean;
   reasons: string[];
 } {
@@ -54,6 +61,7 @@ export function researchAnalysisCapability(plan: RegisteredResearchAnalysisPlan)
           "regression.rSquared",
           "regression.residualDf",
           "regression.residualRmse",
+          ...(engine === RESEARCH_ANALYSIS_ENGINE ? ["regression.residualStandardError"] : []),
           "regression.sampleSize",
         ]
       : []),
@@ -258,15 +266,6 @@ export function executeRegisteredResearchAnalysis(
     throw new Error("实际执行时间不能早于登记或已记录执行。");
   if (!input.replayOf && latest(registry, plan.id)?.version !== plan.version)
     throw new Error("旧计划版本只能明确复跑，不能冒充当前执行。");
-  const capability = researchAnalysisCapability(plan);
-  if (!capability.supported) throw new Error(`需要方法扩展：${capability.reasons.join("；")}`);
-  if (!plan.dataset.sha256) throw new Error("计划尚未锁定实际数据摘要，不能登记实算完成。");
-  if (
-    input.dataset.id !== plan.dataset.id ||
-    input.dataset.sha256 !== plan.dataset.sha256 ||
-    sha(input.csv) !== plan.dataset.sha256
-  )
-    throw new Error("实际数据身份或原始字节摘要不符，停止执行。");
   const original = input.replayOf
     ? registry.runs.find((run) => run.id === input.replayOf)
     : undefined;
@@ -276,10 +275,20 @@ export function executeRegisteredResearchAnalysis(
       !intactRun(original) ||
       original.planId !== plan.id ||
       original.planVersion !== plan.version ||
-      original.engine !== RESEARCH_ANALYSIS_ENGINE ||
       original.replay.planSha256 !== digest(plan))
   )
     throw new Error("复跑必须引用同一计划与算法版本的实际运行。");
+  const engine = original?.engine ?? RESEARCH_ANALYSIS_ENGINE;
+  if (!isResearchAnalysisEngine(engine)) throw new Error("无法复跑此分析算法版本。");
+  const capability = researchAnalysisCapability(plan, engine);
+  if (!capability.supported) throw new Error(`需要方法扩展：${capability.reasons.join("；")}`);
+  if (!plan.dataset.sha256) throw new Error("计划尚未锁定实际数据摘要，不能登记实算完成。");
+  if (
+    input.dataset.id !== plan.dataset.id ||
+    input.dataset.sha256 !== plan.dataset.sha256 ||
+    sha(input.csv) !== plan.dataset.sha256
+  )
+    throw new Error("实际数据身份或原始字节摘要不符，停止执行。");
   const prepared = prepareInput(input.csv, input.dataset.delimiter, plan);
   const spec: ResearchAnalysisSpec = {
     datasetId: plan.dataset.id,
@@ -287,7 +296,7 @@ export function executeRegisteredResearchAnalysis(
     columns: [...plan.columns],
     ...(plan.outcome ? { outcome: plan.outcome } : {}),
   };
-  const result = calculateResearchData(prepared.csv, input.dataset.delimiter, spec);
+  const result = calculateResearchData(prepared.csv, input.dataset.delimiter, spec, engine);
   if (
     result.totalRows !== prepared.audit.selectedSourceLines.length ||
     result.completeRows !== prepared.audit.completeSourceLines.length
@@ -302,7 +311,7 @@ export function executeRegisteredResearchAnalysis(
     actor: input.actor,
     datasetId: input.dataset.id,
     datasetSha256: input.dataset.sha256,
-    engine: RESEARCH_ANALYSIS_ENGINE,
+    engine,
     adapter: "analysis-registry-1",
     spec,
     parameters: {
@@ -377,7 +386,8 @@ export function researchAnalysisRegistryReport(
       );
       const current = runs.filter(
         (run) =>
-          run.engine === RESEARCH_ANALYSIS_ENGINE &&
+          isResearchAnalysisEngine(run.engine) &&
+          researchAnalysisCapability(plan, run.engine).supported &&
           intactRun(run) &&
           run.replay.planSha256 === digest(plan) &&
           currentDatasets.some(
@@ -646,6 +656,7 @@ function validateSavedResult(
   value: unknown,
   plan: RegisteredResearchAnalysisPlan,
   sample: ResearchAnalysisSampleAudit,
+  engine: string,
 ): void {
   const method = plan.method;
   const result = savedObject(
@@ -714,16 +725,17 @@ function validateSavedResult(
     }
   }
   if (method === "ols") {
-    const regression = savedObject(
-      result.regression,
-      ["outcome", "coefficients", "rSquared", "residualDf", "residualRmse", "sampleSize"],
-      "OLS结果",
-    );
-    exactKeys(
-      regression,
-      ["outcome", "coefficients", "rSquared", "residualDf", "residualRmse", "sampleSize"],
-      "OLS结果",
-    );
+    const fields = [
+      "outcome",
+      "coefficients",
+      "rSquared",
+      "residualDf",
+      "residualRmse",
+      "sampleSize",
+    ];
+    if (engine === RESEARCH_ANALYSIS_ENGINE) fields.push("residualStandardError");
+    const regression = savedObject(result.regression, fields, "OLS结果");
+    exactKeys(regression, fields, "OLS结果");
     const coefficients = savedObject(
       regression.coefficients,
       ["intercept", ...plan.columns],
@@ -746,6 +758,15 @@ function validateSavedResult(
           (typeof regression.rSquared === "number" && Number.isFinite(regression.rSquared))),
       "OLS字段或样本自由度",
     );
+    if (engine === RESEARCH_ANALYSIS_ENGINE) {
+      const standardError = regression.residualStandardError;
+      requireRegistry(
+        typeof standardError === "number" &&
+          Number.isFinite(standardError) &&
+          standardError >= regression.residualRmse,
+        "训练样本RMSE与残差标准误的分母关系",
+      );
+    }
   }
 }
 
@@ -828,7 +849,7 @@ export function decodeResearchAnalysisRegistry(value: unknown): ResearchAnalysis
     );
     requireRegistry(
       plan &&
-        researchAnalysisCapability(plan).supported &&
+        researchAnalysisCapability(plan, String(run.engine)).supported &&
         plan.dataset.sha256 &&
         run.datasetId === plan.dataset.id &&
         run.datasetSha256 === plan.dataset.sha256 &&
@@ -855,7 +876,7 @@ export function decodeResearchAnalysisRegistry(value: unknown): ResearchAnalysis
       }),
       "实际参数与登记计划不符",
     );
-    validateSavedResult(run.result, plan, sample);
+    validateSavedResult(run.result, plan, sample, String(run.engine));
     const replay = savedObject(run.replay, ["dataset", "sample", "planSha256"], "复跑输入");
     const dataset = savedObject(replay.dataset, ["id", "sha256", "delimiter"], "复跑数据");
     requireRegistry(

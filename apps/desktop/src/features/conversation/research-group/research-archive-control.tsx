@@ -1,21 +1,19 @@
 import { useState } from "react";
+import { WorkspaceDocumentLink } from "../workspace-document-link";
 import type { ResearchProject, ResearchGroupAction } from "../../../../contracts/research-group";
 
 export function ResearchArchiveControl({
   project,
   busy,
   run,
-  open,
 }: {
   project: ResearchProject;
   busy: boolean;
   run: (action: ResearchGroupAction) => void;
-  open?: (path: string) => Promise<void>;
 }) {
   const [sourceIds, setSources] = useState<string[]>([]);
   const [datasetIds, setDatasets] = useState<string[]>([]);
   const [directory, setDirectory] = useState("");
-  const [error, setError] = useState("");
   const receipts = [
     ...(project.archiveOrigin ? [project.archiveOrigin] : []),
     ...(project.archives ?? []),
@@ -86,21 +84,11 @@ export function ResearchArchiveControl({
             <br />
             {receipt.directory}
           </p>
-          {open ? (
-            <button
-              type="button"
-              onClick={() =>
-                void open(`${receipt.directory}/index.html`).catch((e: unknown) =>
-                  setError(String(e)),
-                )
-              }
-            >
-              打开归档目录与缺项
-            </button>
-          ) : null}
+          <WorkspaceDocumentLink path={`${receipt.directory}/index.html`}>
+            打开归档目录与缺项
+          </WorkspaceDocumentLink>
         </div>
       ))}
-      {error ? <p role="alert">{error}</p> : null}
     </details>
   );
 }

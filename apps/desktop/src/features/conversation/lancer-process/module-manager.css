@@ -23,30 +23,8 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.shell-sidebar__module-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.shell-sidebar__module-row > button:first-child {
-  flex: 1;
-  min-width: 0;
-}
-.shell-sidebar .shell-sidebar__module-row > button:last-child {
-  width: 28px;
-  padding: 4px;
-  flex: none;
-  color: var(--tx3);
-}
-
 .lancer-dialog.module-manager input[type="color"] {
   width: 64px;
   height: 36px;
   padding: 3px;
-}
-
-.shell-sidebar__modules[aria-label="模块"] {
-  max-height: min(32vh, 320px);
-  overflow-y: auto;
-  flex: none;
 }

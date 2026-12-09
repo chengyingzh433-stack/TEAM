@@ -1,0 +1,114 @@
+.conversation-starts {
+  display: grid;
+  gap: 4px;
+  padding: 2px 4px 4px;
+}
+.conversation-starts button,
+.conversation-starts summary {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.conversation-starts > button,
+.conversation-starts summary,
+.conversation-template-tools button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  text-align: start;
+}
+.conversation-starts > button {
+  font-weight: var(--font-semibold);
+}
+.conversation-starts svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.conversation-starts details {
+  max-height: min(38vh, 360px);
+  overflow-y: auto;
+}
+.conversation-starts summary {
+  font-size: var(--text-sm);
+}
+.conversation-starts summary::-webkit-details-marker {
+  display: none;
+}
+.conversation-starts details:not([open]) summary svg {
+  transform: rotate(-90deg);
+}
+.conversation-template {
+  display: flex;
+  align-items: stretch;
+  margin-top: 5px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+}
+.conversation-template__start,
+.conversation-template__settings {
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+}
+.conversation-template__start {
+  flex: 1;
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 10px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.conversation-template__start span {
+  font-weight: var(--font-semibold);
+}
+.conversation-template__start small {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.conversation-template__settings {
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  margin-inline-end: 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+.conversation-template-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+.conversation-template-tools button {
+  flex: 1 0 auto;
+  justify-content: center;
+  gap: 4px;
+  padding-inline: 6px;
+  font-size: var(--text-sm);
+}
+.conversation-starts button:hover:not(:disabled),
+.conversation-starts summary:hover {
+  background: var(--surface-muted);
+}
+.conversation-starts button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.conversation-starts :is(button, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

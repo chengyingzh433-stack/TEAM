@@ -3,6 +3,16 @@ import type { ResearchDecisionRequest } from "../../contracts/research-task-grap
 import { isCurrentResearchArtifact, stageLatest } from "./paper-pipeline";
 import { requestResearchDecision } from "./task-graph";
 
+export function awaitingTeachingClaimRegistration(
+  p: ResearchProject,
+  artifact: ResearchArtifact,
+): boolean {
+  if (artifact.kind !== "stage-review") return !!artifact.awaitingClaimRegistration;
+  if (artifact.verdict !== "revise") return false;
+  const latest = stageLatest(p, "stage-verification", artifact.stage);
+  return !!latest?.awaitingClaimRegistration && artifact.refs.includes(latest.id);
+}
+
 /** A mentor's unresolved academic review asks a local human question, never pauses unrelated work. */
 export function ensureFusionReviewDecision(
   p: ResearchProject,
@@ -21,6 +31,7 @@ export function ensureFusionReviewDecision(
   const id = `review-decision:${review.id}`;
   const previous = p.fusion.decisionRequests?.find((request) => request.id === id);
   if (previous) return previous;
+  if (awaitingTeachingClaimRegistration(p, review)) return;
   if (
     !isCurrentResearchArtifact(p, review) ||
     stageLatest(p, "stage-review", review.stage)?.id !== review.id

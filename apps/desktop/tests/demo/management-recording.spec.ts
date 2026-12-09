@@ -1,3 +1,4 @@
+import { openOptionalTemplates } from "../helpers/sidebar-templates";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
@@ -35,7 +36,7 @@ test("records assistant and module management with a real module conversation", 
   const stop = test.info().outputPath("management.stop");
   const recorder = spawn(resolve(".artifacts/full-chain-recording/window-recorder"), [
     String(harness.electronApp.process().pid),
-    test.info().outputPath("04-模块助手会话管理.mp4"),
+    test.info().outputPath("04-项目模块会话管理.mp4"),
     stop,
   ]);
   const done = once(recorder, "exit");
@@ -48,15 +49,11 @@ test("records assistant and module management with a real module conversation", 
   });
   try {
     await expect.poll(() => log, { timeout: 20_000 }).toContain("RECORDING_STARTED");
-    await page.getByLabel("添加 AI 助手", { exact: true }).click();
-    await page.getByLabel("名称", { exact: true }).fill("资料助手");
-    await page.getByLabel("头像 1", { exact: true }).click();
-    await page.getByRole("button", { name: "保存", exact: true }).click();
-    await page.getByLabel("选择助手：资料助手", { exact: true }).click({ button: "right" });
-    await page.getByRole("menuitem", { name: "重命名", exact: true }).click();
-    await page.getByLabel("名称", { exact: true }).fill("研究搭档");
-    await page.getByRole("button", { name: "保存", exact: true }).click();
-    await page.getByRole("button", { name: "新增模块", exact: true }).click();
+    await page.getByRole("button", { name: "新建项目" }).click();
+    await page.getByLabel("项目名称").fill("研究项目");
+    await page.getByRole("button", { name: "创建项目" }).click();
+    await openOptionalTemplates(page);
+    await page.getByRole("button", { name: "新增模板", exact: true }).click();
     let manager = page.getByRole("dialog", { name: "管理模块", exact: true });
     await manager.getByLabel("模块名称", { exact: true }).fill("产品研究");
     await manager.getByLabel("模块说明", { exact: true }).fill("从资料到结论，保留独立交付文件");
@@ -95,24 +92,24 @@ test("records assistant and module management with a real module conversation", 
     await page.getByLabel("Archive AI工作区体验研究", { exact: true }).click();
     await page.locator(".archived-thread-group__toggle").click();
     await page.getByLabel(/^Restore .*AI工作区体验研究$/).click();
-    await page.getByRole("button", { name: "产品研究", exact: true }).click({ button: "right" });
+    await openOptionalTemplates(page);
+    await page.getByRole("button", { name: "设置模板：产品研究", exact: true }).click();
     manager = page.getByRole("dialog", { name: "管理模块", exact: true });
     await manager.getByLabel("模块名称", { exact: true }).fill("体验研究");
     await manager.getByRole("button", { name: "保存模块", exact: true }).click();
-    await page.getByRole("button", { name: "体验研究", exact: true }).click({ button: "right" });
+    await openOptionalTemplates(page);
+    await page.getByRole("button", { name: "设置模板：体验研究", exact: true }).click();
     await page.getByRole("button", { name: "删除模块", exact: true }).click();
     await page.getByRole("button", { name: "确认删除模块", exact: true }).click();
-    await page.getByRole("button", { name: "管理模块", exact: true }).click();
+    await openOptionalTemplates(page);
+    await page.getByRole("button", { name: "管理模板", exact: true }).click();
     manager = page.getByRole("dialog", { name: "管理模块", exact: true });
     await manager
       .getByLabel("选择模块", { exact: true })
       .selectOption({ label: "体验研究（已删除）" });
     await manager.getByRole("button", { name: "恢复模块", exact: true }).click();
     await expect(page.getByRole("button", { name: "体验研究", exact: true })).toBeVisible();
-    await page.getByLabel("选择助手：研究搭档", { exact: true }).click({ button: "right" });
-    await page.getByRole("menuitem", { name: "删除", exact: true }).click();
-    await page.getByRole("button", { name: /^(转交并删除助手|删除助手)$/ }).click();
-    await expect(page.getByLabel("选择助手：研究搭档", { exact: true })).toHaveCount(0);
+
     await page.screenshot({ path: test.info().outputPath("management-complete.png") });
     await writeFile(
       test.info().outputPath("proof.json"),

@@ -1,3 +1,4 @@
+import { contextLimits, type SessionContextPolicy } from "./session-context-policy.js";
 import type { AgentSession, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import type {
   SessionPlanLimit,
@@ -14,13 +15,16 @@ import type {
 export function readSessionUsage(
   session: AgentSession,
   planLimits: SessionPlanLimits | undefined,
+  policy?: SessionContextPolicy,
 ): SessionUsageSnapshot | undefined {
   const model = session.model;
   if (!model) return undefined;
 
   const stats = session.getSessionStats();
   const contextUsage = stats.contextUsage;
-  const compaction = session.settingsManager.getCompactionSettings(model);
+  const limits =
+    policy && contextUsage ? contextLimits(policy, contextUsage.contextWindow) : undefined;
+  const compaction = limits ? undefined : session.settingsManager.getCompactionSettings(model);
   const branch = session.sessionManager.getBranch();
 
   return {
@@ -28,8 +32,9 @@ export function readSessionUsage(
       ? {
           context: {
             tokens: contextUsage.tokens,
-            contextWindow: contextUsage.contextWindow,
-            ...(compaction.enabled && contextUsage.contextWindow > compaction.reserveTokens
+            contextWindow: limits?.limit ?? contextUsage.contextWindow,
+            ...(limits ? { compactAtTokens: limits.threshold } : {}),
+            ...(compaction?.enabled && contextUsage.contextWindow > compaction.reserveTokens
               ? { compactAtTokens: contextUsage.contextWindow - compaction.reserveTokens }
               : {}),
           },

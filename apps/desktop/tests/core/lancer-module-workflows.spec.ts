@@ -1,3 +1,7 @@
+import { openOptionalTemplates } from "../helpers/sidebar-templates";
+import { DEFAULT_LANCER_MODULES } from "../../contracts/lancer-modules";
+import { DEFAULT_LANCER_ASSISTANTS } from "../../contracts/lancer-assistants";
+import { moduleStageTitles } from "../../contracts/lancer-workflows";
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -28,6 +32,22 @@ test("module handoff keeps context, ordinary chats stay separate and all saved t
       defaultModel: "gpt-6.1-sol",
       enabledModels: ["workflow-fixture/gpt-6.1-sol", "workflow-fixture/gpt-6-astra"],
       compaction: { enabled: false },
+    }),
+  );
+  await writeFile(
+    join(profile, "assistants.json"),
+    JSON.stringify({
+      ...DEFAULT_LANCER_ASSISTANTS,
+      modules: [
+        ...DEFAULT_LANCER_MODULES,
+        {
+          id: "module-handoff",
+          label: "工程交接",
+          description: "",
+          color: "#225588",
+          workflow: { steps: moduleStageTitles("lancer").map((title) => ({ title })) },
+        },
+      ],
     }),
   );
   const skillDir = join(workspace, ".agents", "skills", "workflow-proof");
@@ -63,8 +83,13 @@ export default function(pi) {
     });
   let harness = await launch();
   const create = async (page: Page, mode: string, prompt: string) => {
-    await page.getByRole("button", { name: mode, exact: true }).click();
-    await openNewThread(page);
+    if (mode === "常态会话") {
+      await page.getByRole("button", { name: /中新建对话$/ }).click();
+    } else {
+      await openOptionalTemplates(page);
+      await page.getByRole("button", { name: mode, exact: true }).click();
+      await openNewThread(page);
+    }
     await page.getByLabel("New thread prompt").fill(prompt);
     await page.getByRole("button", { name: "Start thread", exact: true }).click();
     await expect(page.locator(".process-assistant").last()).toContainText("TURNS=1");
@@ -88,7 +113,7 @@ export default function(pi) {
     await page.getByTestId("composer").click();
     await expect(page.getByTestId("composer")).toHaveCSS("outline-style", "none");
     await page.screenshot({ path: test.info().outputPath("composer-model-selection.png") });
-    const workflowSession = await create(page, "Lancer 自举", "Lancer 自举上下文凭据 BLUE-72");
+    const workflowSession = await create(page, "工程交接", "Lancer 自举上下文凭据 BLUE-72");
     await expect(page.getByTestId("module-workflow")).toBeVisible();
     await expect(page.getByTestId("thread-title")).toBeVisible();
     await expect(page.locator(".process-assistant").last()).toHaveCSS("box-shadow", "none");
@@ -158,7 +183,7 @@ export default function(pi) {
     );
     await expect(page.locator(".process-assistant").last()).toContainText("交付有出处的对照表");
     for (const mode of ["论文查询", "GitHub 研究", "常态会话"])
-      await create(page, mode, `${mode}独立会话`);
+      await create(page, "常态会话", `${mode}独立会话`);
     await expect(page.locator(".lhc")).toHaveCount(5);
     await expect(page.locator("[data-tree-rail]")).toHaveCount(5);
     const fits = await page
@@ -184,7 +209,10 @@ export default function(pi) {
     await expect(page.locator(".lhc")).toHaveCount(5);
     expect((await getDesktopState(page)).selectedSessionId).toBe(selectedBeforeFocus);
     await page.getByTestId("process-focus-tree").click();
-    await page.getByRole("button", { name: "Lancer 自举", exact: true }).click();
+    await page
+      .locator(`.session-row[data-session-id="${workflowSession}"]`)
+      .getByTestId("process-session-row")
+      .click();
     await expect(page.getByLabel("交接阶段 2：实现功能", { exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -205,7 +233,10 @@ export default function(pi) {
     await expect(page.getByLabel("模型选择", { exact: true })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath("model-catalog.png") });
     await page.keyboard.press("Escape");
-    await page.getByLabel(/^管理会话：/).click();
+    await page
+      .locator(".session-row--active")
+      .getByLabel(/^管理会话：/)
+      .click();
     await page.getByLabel("会话名称", { exact: true }).fill("保留上下文的制作流程");
     await page.getByRole("button", { name: "保存会话", exact: true }).click();
     await page.getByLabel("Archive 保留上下文的制作流程", { exact: true }).click();
@@ -220,7 +251,10 @@ export default function(pi) {
             .find((s) => s.id === workflowSession)?.archivedAt,
       )
       .toBeUndefined();
-    await page.getByRole("button", { name: "Lancer 自举", exact: true }).click();
+    await page
+      .locator(`.session-row[data-session-id="${workflowSession}"]`)
+      .getByTestId("process-session-row")
+      .click();
     await expect(page.locator(".process-assistant").last()).toContainText("BLUE-72");
     expect((await getDesktopState(page)).selectedSessionId).toBe(workflowSession);
     const ids = (await getDesktopState(page)).workspaces

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type { LiveProcessInput } from "./live-model";
-import { conversationRoot } from "../../../../contracts/lancer-assistants";
 
 export function ParallelTasks({
   input,
@@ -13,7 +12,7 @@ export function ParallelTasks({
   const [error, setError] = useState("");
   if (!input.workspaceId || input.selectedSessionId === "new-thread") return null;
   const target = { workspaceId: input.workspaceId, sessionId: input.selectedSessionId };
-  const root = conversationRoot(target, input.children);
+
   const parent = input.children?.find(
     (c) => c.childSessionId === target.sessionId && c.childWorkspaceId === target.workspaceId,
   );
@@ -41,22 +40,6 @@ export function ParallelTasks({
           并行任务 +
         </button>
         <span>{children.filter((c) => c.status === "running").length} 条分支运行中</span>
-        <select
-          aria-label="会话所属助手"
-          value={input.assistantId}
-          onChange={(e) =>
-            window.piApp &&
-            void window.piApp
-              .lancerAction({ kind: "assign", target: root, assistantId: e.target.value })
-              .catch((e) => setError(String(e)))
-          }
-        >
-          {input.assistants?.profiles.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
       </div>
       {children.length ? (
         <div className="parallel-branches">

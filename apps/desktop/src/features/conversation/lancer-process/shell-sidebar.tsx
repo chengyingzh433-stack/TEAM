@@ -1,3 +1,5 @@
+import { ConversationStarts } from "../../threads/conversation-starts";
+import { RESEARCH_GROUP_ZONE } from "../../../../contracts/research-group";
 import { ModuleManager } from "./module-manager";
 import { moduleZones } from "../../../../contracts/lancer-modules";
 import { useEffect, useState, type CSSProperties } from "react";
@@ -10,14 +12,13 @@ import {
   DEFAULT_LANCER_ASSISTANTS,
   type LancerAction,
 } from "../../../../contracts/lancer-assistants";
-import { AssistantItem } from "./assistant-item";
-import { AssistantEditor } from "./assistant-editor";
+import { NewProjectButton } from "../../threads/new-project-button";
 import { conversationZoneId, stripLancerZonePrefix } from "../../../../contracts/lancer-zones";
 import type { ThreadMenuState } from "../../threads/hooks/use-thread-actions";
 import type { ThreadListEntry } from "../../threads/thread-groups";
 import { ShellSessionRow } from "./shell-session-row";
 import { ResearchProjectList } from "../research-group/research-project-list";
-import { RESEARCH_GROUP_ZONE } from "../../../../contracts/research-group";
+
 import {
   DndContext,
   PointerSensor,
@@ -40,14 +41,6 @@ import { useThreadShortcutHintsVisible } from "../../threads/thread-shortcut-hin
 const SIDEBAR_WIDTH_RANGE = { min: 200, max: 520 };
 import "./assistants.css";
 
-function ShellModuleIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
-      <path d="M5 19L19 5M9 5h10v10" />
-    </svg>
-  );
-}
-
 export function ProcessSidebar({
   actions,
   threadMenu,
@@ -66,11 +59,8 @@ export function ProcessSidebar({
     SIDEBAR_WIDTH_RANGE,
   );
   const [moduleEditor, setModuleEditor] = useState<string | null>(null);
-  const [browsedGroup, setBrowsedGroup] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [archivedOpen, setArchivedOpen] = useState(false);
-  const [assistantMode, setAssistantMode] = useState<"edit" | "rename" | "delete">("edit");
-  const [editing, setEditing] = useState<string | null>(null);
   const [editingSession, setEditingSession] = useState<{
     id: string;
     title: string;
@@ -78,8 +68,7 @@ export function ProcessSidebar({
   } | null>(null);
 
   const assistants = data.assistants ?? DEFAULT_LANCER_ASSISTANTS;
-  const active =
-    assistants.profiles.find((p) => p.id === data.assistantId) ?? assistants.profiles[0];
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const renameThread = threads.find((thread) => thread.session.id === threadMenu?.renameSessionId);
   const renameTarget = renameThread
     ? {
@@ -88,21 +77,27 @@ export function ProcessSidebar({
         zone: conversationZoneId(renameThread.session.title, assistants.modules),
       }
     : editingSession;
-  const selectedGroup = data.sidebar.find((group) => group.sessions.some((s) => s.selected));
-  useEffect(() => {
-    setBrowsedGroup(null);
-  }, [selectedGroup?.name]);
-  const groupName =
-    browsedGroup ??
-    selectedGroup?.name ??
-    data.sidebar.find((group) => group.id === "chat")?.name ??
-    data.sidebar[0]?.name;
-  const group = data.sidebar.find((entry) => entry.name === groupName);
+  const researchSessions = new Set(
+    data.sidebar.find((g) => g.id === RESEARCH_GROUP_ZONE)?.sessions,
+  );
+  const sessions = data.sidebar.flatMap((entry) => entry.sessions);
+  const rows = new Map(sessions.map((row) => [row.id, row]));
+  const projects = (data.projects ?? []).map((project) => ({
+    project,
+    sessions: threads
+      .filter((t) => t.folderId === project.id)
+      .flatMap((t) => {
+        const row = rows.get(`${t.workspaceId}:${t.session.id}`);
+        return row ? [row] : [];
+      }),
+  }));
+  const visible = projects.flatMap(({ project, sessions }) =>
+    collapsed.has(project.id) ? [] : sessions,
+  );
+  const order = new Map(visible.map((row, index) => [row.id, index]));
   if (threadShortcutOrderRef) {
-    threadShortcutOrderRef.current = (group?.sessions ?? []).flatMap((session) => {
-      const entry = threads.find((thread) => thread.session.id === session.sessionId);
-      return entry ? [entry] : [];
-    });
+    const entries = new Map(threads.map((t) => [`${t.workspaceId}:${t.session.id}`, t]));
+    threadShortcutOrderRef.current = visible.flatMap((row) => entries.get(row.id) ?? []);
   }
   useEffect(
     () => () => {
@@ -114,9 +109,7 @@ export function ProcessSidebar({
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
-  const pinnedIds = (group?.sessions ?? [])
-    .filter((session) => session.pinned)
-    .map((session) => session.id);
+  const pinnedIds = visible.filter((session) => session.pinned).map((session) => session.id);
   const act = async (action: LancerAction) => {
     if (actions.onAssistantAction) await actions.onAssistantAction(action);
   };
@@ -128,14 +121,13 @@ export function ProcessSidebar({
     <ShellSessionRow
       key={session.id}
       session={session}
-      index={index}
+      index={order.get(session.id) ?? index}
       displayTitle={displayTitle}
-      active={active}
       commandHeld={commandHeld}
       actions={actions}
       threadMenu={threadMenu}
       threads={threads}
-      zone={group?.id ?? "chat"}
+      zone={data.sidebar.find((g) => g.sessions.includes(session))?.id ?? "chat"}
       onEdit={setEditingSession}
       onError={setError}
     />
@@ -166,138 +158,14 @@ export function ProcessSidebar({
         <img src={lancerMark} alt="TEAM 图标" />
         TEAM
       </div>
-      <nav className="shell-sidebar__modules" aria-label="常态会话">
-        <button
-          type="button"
-          aria-label="常态会话"
-          aria-pressed={group?.id === "chat"}
-          onClick={() => {
-            const chat = data.sidebar.find((g) => g.id === "chat");
-            setBrowsedGroup(chat?.name ?? "常态会话");
-            if (chat?.sessions[0]) actions.onSelectSession(chat.sessions[0].id);
-            else actions.onNewThread?.("chat");
-          }}
-        >
-          <ShellModuleIcon />
-          常态会话<small>{data.sidebar.find((g) => g.id === "chat")?.sessions.length ?? 0}</small>
-        </button>
-      </nav>
-      <div className="shell-sidebar__section-title">
-        <span>模块</span>
-        <div className="shell-sidebar__module-actions">
-          <button type="button" aria-label="新增模块" onClick={() => setModuleEditor("new")}>
-            <PlusIcon />
-            新增
-          </button>
-          <button
-            type="button"
-            aria-label="管理模块"
-            title="重命名、配置、删除与恢复模块"
-            onClick={() =>
-              setModuleEditor(
-                group?.id !== "chat" && group?.id
-                  ? group.id
-                  : (data.sidebar.find((entry) => entry.id !== "chat")?.id ?? "new"),
-              )
-            }
-          >
-            管理
-          </button>
-        </div>
-      </div>
-      <nav className="shell-sidebar__modules" aria-label="模块">
-        {data.sidebar
-          .filter((entry) => entry.id !== "chat")
-          .map((entry) => (
-            <div
-              className="shell-sidebar__module-row"
-              key={entry.id}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                event.currentTarget.querySelector<HTMLButtonElement>("button")?.focus();
-                setModuleEditor(entry.id!);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-                  event.preventDefault();
-                  setModuleEditor(entry.id!);
-                }
-              }}
-            >
-              <button
-                type="button"
-                key={entry.name}
-                aria-label={entry.name}
-                aria-pressed={entry.name === groupName}
-                onClick={() => {
-                  setBrowsedGroup(entry.name);
-                  const session = entry.sessions.find((s) => s.selected) ?? entry.sessions[0];
-                  if (session) actions.onSelectSession(session.id);
-                  else actions.onNewThread?.(entry.id);
-                }}
-              >
-                <span style={{ color: assistants.modules?.find((m) => m.id === entry.id)?.color }}>
-                  <ShellModuleIcon />
-                </span>
-                {entry.name}
-                <small title="会话">{entry.sessions.length}</small>
-              </button>
-              <button
-                type="button"
-                aria-label={`设置模块：${entry.name}`}
-                title="重命名、配置与删除模块"
-                onClick={() => setModuleEditor(entry.id!)}
-              >
-                <SettingsIcon />
-              </button>
-            </div>
-          ))}
-      </nav>
-      <div className="shell-sidebar__section-title">
-        <span>AI 助手</span>
-        <button
-          type="button"
-          aria-label="添加 AI 助手"
-          onClick={() => {
-            setAssistantMode("edit");
-            setEditing("new");
-          }}
-        >
-          <PlusIcon />
-        </button>
-      </div>
-      <div className="shell-sidebar__residents" aria-label="AI 助手">
-        {assistants.profiles.map((profile) => (
-          <AssistantItem
-            key={profile.id}
-            profile={profile}
-            active={profile.id === active?.id}
-            canDelete={assistants.profiles.length > 1}
-            onSelect={() => actions.onSelectAssistant?.(profile.id)}
-            onEdit={(mode) => {
-              setAssistantMode(mode);
-              setEditing(profile.id);
-            }}
-          />
-        ))}
-      </div>
-      <div className="shell-sidebar__section-title">
-        <span>
-          {group?.id === "chat"
-            ? "会话列表"
-            : `${group?.name ?? "模块"} · ${group?.id === RESEARCH_GROUP_ZONE ? "研究项目" : "会话"}`}
-        </span>
-        <button
-          type="button"
-          className="process-new-thread"
-          aria-label="New thread"
-          title={group?.id === RESEARCH_GROUP_ZONE ? "新建研究课题" : "新建会话"}
-          onClick={() => {
-            actions.onNewThread?.(group?.id);
-          }}
-        >
-          <PlusIcon />
-        </button>
+      <ConversationStarts
+        modules={assistants.modules}
+        onStart={(zone) => actions.onNewThread?.(zone)}
+        onManage={setModuleEditor}
+      />
+      <div className="shell-sidebar__section-title team-project-tools">
+        <span>项目</span>
+        <NewProjectButton />
       </div>
       <DndContext
         sensors={sensors}
@@ -314,16 +182,51 @@ export function ProcessSidebar({
       >
         <SortableContext items={pinnedIds} strategy={verticalListSortingStrategy}>
           <div className="lst" data-testid="lancer-zone-sidebar">
-            {group?.id === RESEARCH_GROUP_ZONE ? (
-              <ResearchProjectList
-                projects={data.researchProjects ?? []}
-                sessions={group.sessions}
-                onSelect={actions.onSelectSession}
-                renderSession={renderSession}
-              />
-            ) : (
-              (group?.sessions ?? []).map((session, index) => renderSession(session, index))
-            )}
+            {projects.map(({ project, sessions: projectSessions }) => (
+              <section key={project.id} className="team-project" aria-label={project.name}>
+                <div className="team-project-heading">
+                  <button
+                    type="button"
+                    aria-expanded={!collapsed.has(project.id)}
+                    title={project.path}
+                    onClick={() =>
+                      setCollapsed((current) => {
+                        const next = new Set(current);
+                        if (!next.delete(project.id)) next.add(project.id);
+                        return next;
+                      })
+                    }
+                  >
+                    <span aria-hidden="true">{collapsed.has(project.id) ? "▸" : "▾"}</span>
+                    {project.name}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`在${project.name}中新建对话`}
+                    title="新建对话"
+                    onClick={() => actions.onNewThread?.("chat", project.id)}
+                  >
+                    <PlusIcon />
+                  </button>
+                </div>
+                {!collapsed.has(project.id) &&
+                  (projectSessions.length ? (
+                    <>
+                      {projectSessions
+                        .filter((s) => !researchSessions.has(s))
+                        .map((s, i) => renderSession(s, i))}
+                      <ResearchProjectList
+                        projects={data.researchProjects ?? []}
+                        sessions={projectSessions.filter((s) => researchSessions.has(s))}
+                        onSelect={actions.onSelectSession}
+                        renderSession={renderSession}
+                      />
+                    </>
+                  ) : (
+                    <p className="process-empty-group">暂无对话</p>
+                  ))}
+              </section>
+            ))}
             {(data.archivedSessions?.length ?? 0) > 0 ? (
               <section className="archived-thread-group">
                 <button
@@ -361,9 +264,6 @@ export function ProcessSidebar({
               </section>
             ) : null}
             {error ? <p role="alert">{error}</p> : null}
-            {!group?.sessions.length ? (
-              <p className="process-empty-group">暂无会话，点击 + 开始。</p>
-            ) : null}
           </div>
         </SortableContext>
       </DndContext>
@@ -372,7 +272,7 @@ export function ProcessSidebar({
         <span>
           本地工作区
           <small>
-            {data.sidebar.filter((g) => g.id !== "chat").length} 个模块 ·{" "}
+            {projects.length} 个项目 ·{" "}
             {data.sidebar.reduce((n, entry) => n + entry.sessions.length, 0)} 个会话
           </small>
         </span>
@@ -380,33 +280,12 @@ export function ProcessSidebar({
           <SettingsIcon />
         </button>
       </footer>
-      {editing ? (
-        <AssistantEditor
-          key={editing}
-          mode={assistantMode}
-          state={assistants}
-          profile={assistants.profiles.find((p) => p.id === editing)}
-          onAction={act}
-          onClose={() => setEditing(null)}
-        />
-      ) : null}
       {moduleEditor ? (
         <ModuleManager
           modules={assistants.modules}
           initialId={moduleEditor}
-          onAction={async (action) => {
-            await act(action);
-            if (
-              action.kind === "delete-module" &&
-              group?.id === action.id &&
-              !group.sessions.length
-            )
-              actions.onNewThread?.("chat");
-          }}
-          onClose={() => {
-            setModuleEditor(null);
-            setBrowsedGroup(null);
-          }}
+          onAction={act}
+          onClose={() => setModuleEditor(null)}
         />
       ) : null}
       {renameTarget ? (

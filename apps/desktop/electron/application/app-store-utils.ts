@@ -444,6 +444,7 @@ function normalizeComposerAttachment(value: Record<string, unknown>): ComposerAt
       kind: "image",
       name: value.name,
       mimeType: value.mimeType,
+      ...(typeof value.fsPath === "string" ? { fsPath: value.fsPath } : {}),
       data: value.data,
     };
   }

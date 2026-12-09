@@ -491,3 +491,61 @@ test("the core does not invent semantic detection or accept arbitrary Unicode sp
     ),
   ).toThrow("位置");
 });
+
+test("a manuscript can correct its own scoped inference using the reviewed nonnumeric record and retains the old evidence", () => {
+  const f = fixture(),
+    identity = host();
+  const previous = { ...f.request, category: "inference" as const, evidence: [] };
+  const ledger = registerResearchClaim(createResearchClaims(), f.context, previous);
+  const claim = {
+    ...previous,
+    id: "corrected",
+    supersedesId: previous.id,
+    evidence: [{ kind: "path-record" as const, recordId: "theory" }],
+  };
+  const path = {
+    id: "theory",
+    artifactId: f.artifact.id,
+    sha256: sha("deduction"),
+    questionId: "boundary",
+    sourcePins: [{ id: f.source.id, sha256: f.source.sha256 }],
+    passages: [{ start: claim.start, end: claim.end }],
+    reads: [{ sessionId: identity.actor.sessionId, runId: identity.actor.runId, at }],
+  };
+  f.context.pathRecords = [path];
+  const corrected = registerResearchClaim(ledger, f.context, claim);
+  expect(corrected.claims.map((c) => c.id)).toEqual([previous.id, claim.id]);
+  expect(codes(f.context, corrected)).toEqual(["review-missing"]);
+  const reviewed = recordResearchClaimReview(
+    corrected,
+    f.context,
+    {
+      claimId: claim.id,
+      conclusion: "supported",
+      reason: "同处更正后核查本稿的推导。",
+      resolvesReviewIds: [],
+    },
+    identity,
+  );
+  expect(codes(f.context, reviewed)).toEqual([]);
+  expect(codes({ ...f.context, pathRecords: [{ ...path, reads: [] }] }, reviewed)).toContain(
+    "review-path-read-missing",
+  );
+  expect(codes({ ...f.context, pathRecords: [] }, reviewed)).toContain("path-record-stale");
+  expect(
+    projectResearchClaimSourceImpact(reviewed, {
+      sourceId: f.source.id,
+      sourceSha256: f.source.sha256,
+      reason: "原文撤回",
+    }).affected.map((x) => x.claimId),
+  ).toContain(claim.id);
+  expect(() => registerResearchClaim(corrected, f.context, { ...claim, id: "branch" })).toThrow(
+    "更正",
+  );
+  expect(() => registerResearchClaim(ledger, f.context, { ...claim, end: claim.end + 1 })).toThrow(
+    "段落",
+  );
+  expect(() =>
+    registerResearchClaim(f.ledger, f.context, { ...claim, category: "source-fact" }),
+  ).toThrow("文献事实");
+});

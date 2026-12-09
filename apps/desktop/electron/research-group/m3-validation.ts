@@ -7,6 +7,7 @@ import {
   decodeM3Model,
   decodeResearchM3Action,
   decodeResearchPathRecord,
+  type ResearchPathRecord,
 } from "../../contracts/research-m3";
 import { decodeResearchClaimActualRead } from "../../contracts/research-claims";
 import { assertResearchScopeFindings, composeResearchScopedText } from "./research-task-scope";
@@ -199,6 +200,10 @@ export function validateResearchM3Project(p: ResearchProject): void {
         researchHash(m.scopePreview.body) === m.scopePreview.bodySha256,
       "范围预览",
     );
+  if (p.workflowVersion !== "fusion-v2" && Object.keys(m).every((key) => key === "defaultModels")) {
+    if (m.defaultModels !== undefined) defaults(m.defaultModels);
+    return;
+  }
   assert(p.workflowVersion === "fusion-v2" && !!p.fusion, "扩展缺少融合任务图");
   if (m.projectLimit !== undefined)
     assert(
@@ -316,6 +321,7 @@ export function validateResearchM3Project(p: ResearchProject): void {
       p.fusion.tasks.some((t) => t.id === q.taskId) && date(q.at) && text(q.reason),
       "等待名额任务",
     );
+  const priorRecords = new Map<string, ResearchPathRecord>();
   for (const r of m.pathRecords ?? []) {
     const task = p.fusion.tasks.find((t) => t.id === r.taskId),
       attempt = p.fusion.attempts.find((a) => a.id === r.attemptId);
@@ -330,9 +336,35 @@ export function validateResearchM3Project(p: ResearchProject): void {
         r.taskVersion <= task.inputVersion &&
         r.role === "lead" &&
         task.role === "lead" &&
-        task.stage === "analysis",
+        !priorRecords.has(r.id),
       "路径记录执行归属",
     );
+    if (r.refines) {
+      const parent = priorRecords.get(r.refines.recordId);
+      const manuscript = p.artifacts.find((a) => a.id === r.refines!.manuscriptId);
+      assert(
+        p.teachingWorkflow &&
+          ["writing", "audit"].includes(task!.stage) &&
+          r.questionId &&
+          parent?.questionId === r.questionId &&
+          parent.questionDigest === r.questionDigest &&
+          parent.revision === r.revision &&
+          parent.input.path === r.input.path &&
+          manuscript?.revision === r.revision &&
+          manuscript.role === "lead" &&
+          manuscript.questionResults?.some(
+            (item) => item.questionId === r.questionId && item.recordId === parent.id,
+          ) &&
+          r.sources.every((s) =>
+            parent.sources.some(
+              (pin) =>
+                pin.id === s.id && pin.sha256 === s.sha256 && pin.bodySha256 === s.bodySha256,
+            ),
+          ),
+        "修订所据的分析与稿件",
+      );
+    } else assert(task!.stage === "analysis", "路径记录执行归属");
+    priorRecords.set(r.id, r);
     assert(isDeepStrictEqual(decodeResearchPathRecord(r.input), r.input), "路径记录结构");
     assert(
       p.members.some((member) => member.role === r.role && member.ref.sessionId === r.sessionId),
@@ -396,7 +428,8 @@ export function validateResearchM3Project(p: ResearchProject): void {
           (a) =>
             a.id === r.artifactId &&
             researchHash(a.content) === r.artifactSha256 &&
-            a.pathRecordId === r.recordId,
+            (a.pathRecordId === r.recordId ||
+              a.questionResults?.some((row) => row.recordId === r.recordId)),
         ) &&
         ["reviewer", "mentor"].includes(r.role) &&
         p.fusion.attempts.some(

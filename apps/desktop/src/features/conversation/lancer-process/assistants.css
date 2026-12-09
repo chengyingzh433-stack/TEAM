@@ -93,8 +93,7 @@
     border: 0;
     font-size: 11px;
   }
-  .shell-sidebar__label,
-  .shell-sidebar__modules small {
+  .shell-sidebar__label {
     color: var(--tx2);
   }
   .shell-sidebar__residents {
@@ -306,11 +305,9 @@
     color-scheme: dark;
   }
   .shell-sidebar__label,
-  .shell-sidebar__section-title,
-  .shell-sidebar__modules small {
+  .shell-sidebar__section-title {
     color: var(--tx2);
   }
-  .shell-sidebar__modules button[aria-pressed="true"],
   .shell-sidebar .ssr.on {
     box-shadow: inset 0 0 0 1px var(--line2);
   }
@@ -431,21 +428,5 @@
   }
   .lhc[data-current="true"] {
     background: var(--overlay-hover);
-  }
-}
-
-@scope (.lancer-process) {
-  .shell-sidebar__module-actions {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .shell-sidebar__module-actions button {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    width: auto;
-    padding-inline: 6px;
-    font-size: 12px;
   }
 }

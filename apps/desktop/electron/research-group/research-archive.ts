@@ -1,3 +1,4 @@
+import { acceptedTeachingDraft } from "../../contracts/teaching-inquiry";
 import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -12,7 +13,9 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, extname, join, relative, resolve } from "node:path";
-import type { ResearchProject } from "../../contracts/research-group";
+import { collectResearchPaperAssets, isPortablePaperImagePath } from "./paper-assets";
+import { renderResearchPaperHtml, type PaperHtmlSource } from "./paper-html";
+import type { ResearchArtifact, ResearchProject } from "../../contracts/research-group";
 import {
   decodeArchiveSelection,
   type ResearchArchiveFile,
@@ -28,7 +31,53 @@ const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + "\
 function fail(message: string): never {
   throw new Error(`研究归档：${message}`);
 }
+function expectedHtmlDigest(
+  manuscript: ResearchArtifact,
+  provenance: Record<string, unknown>,
+): string | undefined {
+  if (provenance.htmlSha256 !== undefined) {
+    if (typeof provenance.htmlSha256 !== "string" || !/^[0-9a-f]{64}$/.test(provenance.htmlSha256))
+      fail("HTML 固定版本指纹无效");
+    return provenance.htmlSha256;
+  }
+  // Rebuild from the original export inputs, never from today's project metadata or HTML.
+  if (Array.isArray(provenance.paperImages) && provenance.paperImages.length) return undefined;
+  const sources: unknown = provenance.sources;
+  if (
+    provenance.format !== "lancer-research-provenance/2" ||
+    typeof provenance.projectId !== "string" ||
+    typeof provenance.path !== "string" ||
+    (provenance.deliveryStatus !== "review" && provenance.deliveryStatus !== "accepted") ||
+    !Array.isArray(sources) ||
+    !sources.every(
+      (s: unknown): s is PaperHtmlSource =>
+        !!s &&
+        typeof s === "object" &&
+        ["id", "authors", "title", "year", "url"].every(
+          (k) => typeof (s as Record<string, unknown>)[k] === "string",
+        ),
+    )
+  )
+    return undefined;
+  return hash(
+    Buffer.from(
+      renderResearchPaperHtml(
+        manuscript,
+        provenance.projectId,
+        provenance.path === "quantitative",
+        provenance.deliveryStatus,
+        sources,
+        provenance.htmlPresentation === "reader" ? "reader" : "legacy",
+      ),
+    ),
+  );
+}
+function isDeliveryImage(path: string): boolean {
+  const asset = /^deliveries\/[0-9]+\/(.+)$/.exec(path);
+  return !!asset && path.length <= 512 && isPortablePaperImagePath(asset[1]!);
+}
 function safePath(path: string): void {
+  if (typeof path === "string" && isDeliveryImage(path)) return;
   if (
     typeof path !== "string" ||
     path.length > 512 ||
@@ -152,7 +201,8 @@ function decodeManifest(value: unknown): ResearchArchiveManifest {
         /^analyses\/[0-9]+\/(input\.csv|calculation-input\.csv|plan\.json|registered-run\.json|result\.json|replay\.mjs|spec\.json)$/,
       manuscript: /^(manuscripts\/[0-9]+\.md|deliveries\/[0-9]+\/paper\.(md|html|docx))$/,
     };
-    if (!permitted[f.kind].test(f.path)) fail("文件位置与登记用途不符");
+    if (!permitted[f.kind].test(f.path) && !(f.kind === "manuscript" && isDeliveryImage(f.path)))
+      fail("文件位置与登记用途不符");
     if (f.path === "manifest.json" || seen.has(f.path.toLowerCase())) fail("重复或保留路径");
     seen.add(f.path.toLowerCase());
     total += f.bytes;
@@ -183,8 +233,11 @@ export async function validateResearchArchive(directory: string) {
   async function walk(path = ""): Promise<void> {
     for (const item of await readdir(join(root, path), { withFileTypes: true })) {
       if (++count > 4000) fail("目录条目过多");
-      const name = path ? `${path}/${item.name}` : item.name;
-      safePath(name);
+      const component = item.name.normalize("NFC");
+      const name = path ? `${path}/${component}` : component;
+      // Nested figure directories can have the same characters as their prevalidated paths.
+      if (!item.isDirectory() || ![...allowed].some((file) => file.startsWith(name + "/")))
+        safePath(name);
       if (item.isSymbolicLink()) fail("归档含符号链接");
       if (item.isDirectory()) {
         if (![...allowed].some((f) => f.startsWith(name + "/"))) fail("归档含未登记目录");
@@ -442,6 +495,12 @@ export async function exportResearchArchive(
           verdict,
           sourceIds,
           analysisIds,
+          questions,
+          questionResults,
+          toolHandoff,
+          writingTrial,
+          trialReview,
+          exemplar,
           stage,
         }) => ({
           id,
@@ -455,6 +514,12 @@ export async function exportResearchArchive(
           verdict,
           sourceIds,
           analysisIds,
+          questions,
+          questionResults,
+          toolHandoff,
+          writingTrial,
+          trialReview,
+          ...(exemplar && selection.sourceIds.includes(exemplar.sourceId) ? { exemplar } : {}),
           stage,
         }),
       ),
@@ -546,6 +611,10 @@ export async function exportResearchArchive(
   )
     missing("path-excerpts", "非数值分析中未许可原文的逐字片段未随包分发；编码与解释记录仍保留");
   const deliveries = [
+    ...(p.teachingDeliveries ?? []).map((d) => ({
+      files: d.files,
+      status: acceptedTeachingDraft(p, "design")?.id === d.manuscriptId ? "accepted" : "superseded",
+    })),
     ...(p.finalPaper ? [{ files: p.finalPaper, status: "accepted" }] : []),
     ...(p.reviewPapers ?? []).map((r) => ({ files: r.files, status: "review" })),
     ...(p.supersededExports ?? []).map((r) => ({ files: r.files, status: "superseded" })),
@@ -576,11 +645,16 @@ export async function exportResearchArchive(
       const expected =
         format === "markdown"
           ? hash(Buffer.from(manuscript.content + "\n"))
-          : format === "docx" && typeof provenance.docxSha256 === "string"
-            ? provenance.docxSha256
-            : undefined;
-      if (format === "docx" && file && !expected) {
-        missing(`delivery-${i}`, "Word 缺固定文件指纹，未随包分发");
+          : format === "html"
+            ? expectedHtmlDigest(manuscript, provenance)
+            : typeof provenance.docxSha256 === "string"
+              ? provenance.docxSha256
+              : undefined;
+      if (file && !expected) {
+        missing(
+          `delivery-${i}`,
+          `${format === "html" ? "HTML" : "Word"} 缺少可核对的固定版本，未随包分发`,
+        );
         continue;
       }
       if (file)
@@ -592,6 +666,40 @@ export async function exportResearchArchive(
           `${delivery.status}:${manuscript.id}`,
           expected,
         );
+    }
+    if (provenance.paperImages !== undefined) {
+      const images = provenance.paperImages;
+      if (!Array.isArray(images) || images.length > 2000) fail("稿件配图清单无效");
+      if (!images.length) continue;
+      // Only archived manuscript references can introduce image bytes into a delivery.
+      const frozen = await collectResearchPaperAssets(
+        dirname(delivery.files.provenance),
+        manuscript.content,
+      );
+      const byPath = new Map(frozen.assets.map((asset) => [asset.relativePath, asset]));
+      for (const value of images as unknown[]) {
+        if (!value || typeof value !== "object") fail("稿件配图清单无效");
+        const row = value as Record<string, unknown>;
+        if (
+          typeof row.path !== "string" ||
+          !isPortablePaperImagePath(row.path) ||
+          typeof row.sha256 !== "string" ||
+          !/^[a-f0-9]{64}$/.test(row.sha256)
+        )
+          fail("稿件配图清单无效");
+        const asset = byPath.get(row.path);
+        if (!asset) {
+          missing(`delivery-${i}`, `已登记的稿件配图无法从固定交付核验：${row.path}`);
+          continue;
+        }
+        if (hash(asset.bytes) !== row.sha256) fail("交付配图与固定指纹不符");
+        add(
+          `deliveries/${i}/${row.path}`,
+          asset.bytes,
+          "manuscript",
+          `${delivery.status}:${manuscript.id}`,
+        );
+      }
     }
   }
   for (const id of new Set(p.artifacts.flatMap((a) => a.sourceIds ?? []))) {
@@ -607,7 +715,7 @@ export async function exportResearchArchive(
   add(
     "index.html",
     Buffer.from(
-      `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>研究归档</title><h1>${escape(p.objective)}</h1><p>固定输入版本 ${p.revision}；历史审阅不代表新项目许可。复算程序不自动执行。</p><h2>文件</h2><ul>${manifest.files.map((f) => `<li><a href="${f.path}">${escape(f.kind)} · ${escape(f.originalId)} · ${f.path}</a></li>`).join("")}</ul><h2>缺项与环境依赖</h2><ul>${manifest.missing.map((m) => `<li>${escape(m.id)}：${escape(m.reason)}；${escape(m.obtain)}</li>`).join("")}</ul></html>`,
+      `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>研究归档</title><h1>${escape(p.objective)}</h1><p>固定输入版本 ${p.revision}；历史审阅不代表新项目许可。复算程序不自动执行。</p><h2>文件</h2><ul>${manifest.files.map((f) => `<li><a href="${escape(f.path.split("/").map(encodeURIComponent).join("/"))}">${escape(f.kind)} · ${escape(f.originalId)} · ${escape(f.path)}</a></li>`).join("")}</ul><h2>缺项与环境依赖</h2><ul>${manifest.missing.map((m) => `<li>${escape(m.id)}：${escape(m.reason)}；${escape(m.obtain)}</li>`).join("")}</ul></html>`,
     ),
     "record",
     p.id,

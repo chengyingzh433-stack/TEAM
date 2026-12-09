@@ -182,10 +182,6 @@
   .sidebar--utilities-open .sidebar__nav {
     display: flex;
   }
-  .sidebar:not(.sidebar--utilities-open) .sidebar__section > .section__head,
-  .sidebar:not(.sidebar--utilities-open) .workspace-list > .workspace-group {
-    display: none;
-  }
   .workspace-list {
     gap: 0;
   }

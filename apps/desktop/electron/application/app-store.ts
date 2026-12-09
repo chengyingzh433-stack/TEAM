@@ -1,3 +1,5 @@
+import { registerChatAttachments } from "../research-group/chat-attachments";
+import { DEFAULT_RESEARCH_CONTEXT } from "../../contracts/research-group";
 import { isUndeliveredResearchHandoff } from "../research-group/handoff-errors";
 import { runOutcomePatch } from "../../contracts/session-run-state";
 import { assertTaskTokenBudget, taskLimits } from "../orchestration/task-limits";
@@ -271,6 +273,7 @@ export class DesktopAppStore {
   private readonly uiStateFilePath: string;
   private readonly scheduledTasksFilePath: string;
   private scheduledTasksWritable = false;
+  private readonly researchImageDir: string;
   private readonly attachmentStore: AttachmentStore;
   private readonly sessionState = new SessionStateMap();
   private readonly taskWorkbenchTemplatesBySession = new Map<string, TaskWorkbenchTemplate>();
@@ -316,6 +319,15 @@ export class DesktopAppStore {
     const driverOptions: PiSdkDriverConfig = {
       catalogStorage: this.catalogStore,
       ...(options.driverOptions ?? {}),
+      getSessionContextPolicy: (ref) => {
+        const project = this.researchGroup?.projectFor(ref);
+        return project
+          ? {
+              ...(project.contextPolicy ?? DEFAULT_RESEARCH_CONTEXT),
+              memberTokenBudget: project.memberTokenBudget,
+            }
+          : undefined;
+      },
       isBuiltinExtensionEnabled: (name) => !this.disabledBuiltinExtensions.has(name),
       ...(options.generateThreadTitleOverride
         ? { generateThreadTitleOverride: options.generateThreadTitleOverride }
@@ -332,6 +344,7 @@ export class DesktopAppStore {
     this.assistantsStore = new LancerAssistantStore(options.userDataDir);
     this.uiStateFilePath = join(options.userDataDir, "ui-state.json");
     this.scheduledTasksFilePath = join(options.userDataDir, "scheduled-tasks.json");
+    this.researchImageDir = join(options.userDataDir, "research-chat-images");
     this.attachmentStore = new AttachmentStore(options.userDataDir);
     this.initialWorkspacePaths = options.initialWorkspacePaths;
     this.getWindow = options.getWindow ?? (() => null);
@@ -343,14 +356,18 @@ export class DesktopAppStore {
     this.conversationOwner = createConversationOwner({
       submitManagedMessage: async (ref, text, attachments, delivery) => {
         const project = this.researchGroup.projectFor(ref);
-        if (!project) return false;
-        if (attachments.length)
-          throw new Error(
-            "研究材料请从课题面板导入并采用，保留来源和专项读取范围。附件仍保留在输入区。",
-          );
-        if (sessionKey(project.root) === sessionKey(ref)) {
-          await this.researchGroup.start(ref, project.workspacePath, text);
-        } else await this.researchGroup.submitMemberInput(ref, text, delivery);
+        const root = this.isResearchGroupRoot(ref);
+        if (!root && !project) return false;
+        const refs = await registerChatAttachments(
+          attachments,
+          this.researchImageDir,
+          root ? undefined : ref.sessionId,
+        );
+        if (root) {
+          const workspace = this.workspaceRefFromState(ref.workspaceId);
+          if (!workspace) throw new Error("工作区不存在。");
+          await this.researchGroup.start(ref, workspace.path, text, "explicit-submit", refs);
+        } else await this.researchGroup.submitMemberInput(ref, text, delivery, undefined, refs);
         return true;
       },
       assertRunAllowed: (ref) =>
@@ -1029,8 +1046,8 @@ export class DesktopAppStore {
 
   /* ── Workspace methods (delegated) ─────────────────────── */
 
-  async addWorkspace(path: string): Promise<DesktopAppState> {
-    return this.workspaceOwner.addWorkspace(path);
+  async addWorkspace(path: string, displayName?: string): Promise<DesktopAppState> {
+    return this.workspaceOwner.addWorkspace(path, displayName);
   }
 
   getWorkspacePath(workspaceId: string): string | undefined {
@@ -1272,13 +1289,13 @@ export class DesktopAppStore {
     options?: { readonly deliverAs?: "steer" | "followUp"; readonly preserveComposer?: boolean },
   ): Promise<DesktopAppState> {
     await this.initialize();
-    if (sessionRef && this.isResearchGroupRoot(sessionRef)) {
-      const workspace = this.workspaceRefFromState(sessionRef.workspaceId);
-      if (!workspace) throw new Error("工作区不存在。");
-      await this.researchGroup.start(sessionRef, workspace.path, textInput);
-      return this.updateComposerDraft(sessionRef, "");
-    }
-    return this.conversationOwner.submitComposer(sessionRef, textInput, options);
+    return this.conversationOwner.submitComposer(
+      sessionRef,
+      textInput,
+      sessionRef && this.isResearchGroupRoot(sessionRef)
+        ? { ...options, allowCommands: false }
+        : options,
+    );
   }
 
   private isResearchGroupRoot(ref: SessionRef): boolean {
@@ -1295,7 +1312,14 @@ export class DesktopAppStore {
   async researchGroupAction(raw: unknown, replacementFile?: string): Promise<DesktopAppState> {
     await this.initialize();
     const action = decodeResearchAction(raw);
-    if (action.kind === "m3") await this.researchGroup.applyM3Action(action.target, action.input);
+    if (action.kind === "record-classroom-trial")
+      await this.researchGroup.recordClassroomTrial(action.target, action.input);
+    else if (action.kind === "decide-teaching-method" || action.kind === "nominate-teaching-method")
+      await this.researchGroup.teachingMethodAction(action);
+    else if (action.kind === "set-role-setting")
+      await this.researchGroup.setRoleSetting(action.target, action.role, action.setting);
+    else if (action.kind === "m3")
+      await this.researchGroup.applyM3Action(action.target, action.input);
     else if (action.kind === "export-archive")
       await this.researchGroup.exportArchive(action.target, action.input);
     else if (action.kind === "import-archive") {
@@ -1342,6 +1366,8 @@ export class DesktopAppStore {
     else if (action.kind === "reconsider")
       await this.researchGroup.reconsider(action.target, action.conditions);
     else if (action.kind === "resume") await this.researchGroup.resume(action.target);
+    else if (action.kind === "import-chat-attachment")
+      await this.researchGroup.importMaterials(action.target, [], action.attachmentId);
     else if (action.kind === "inspect-materials")
       await this.researchGroup.inspectMaterials(action.target);
     else throw new Error("材料导入需要从桌面文件选择入口发起。");
@@ -1482,11 +1508,6 @@ export class DesktopAppStore {
   async startThread(input: StartThreadInput): Promise<DesktopAppState> {
     await this.initialize();
     if (
-      input.assistantId &&
-      !this.assistantsStore.snapshot().profiles.some((p) => p.id === input.assistantId)
-    )
-      throw new Error("助手已不存在。");
-    if (
       input.lancerZone &&
       !moduleZones(this.assistantsStore.snapshot().modules).some(
         (zone) => zone.id === input.lancerZone,
@@ -1506,18 +1527,17 @@ export class DesktopAppStore {
         ? await loadCyzWorkflowGuide(this.workflowResourcesDir, "entry", initialMethod)
         : undefined;
     const isResearchGroup = input.lancerZone === RESEARCH_GROUP_ZONE;
-    if (isResearchGroup && input.attachments?.length)
-      throw new Error(
-        "请把研究材料放入课题工作区，在问题中注明文件；当前课题组入口只接收文字任务。",
-      );
     if (
       isResearchGroup &&
-      input.prompt?.trim() &&
+      (input.prompt?.trim() || input.attachments?.length) &&
       !this.researchGroup.snapshot().config.knowledgeDir
     )
       throw new Error("请先连接课题组的本地课程知识库。");
+    const refs = isResearchGroup
+      ? await registerChatAttachments(input.attachments ?? [], this.researchImageDir)
+      : [];
     const started = await this.workspaceOwner.startThread(
-      isResearchGroup ? { ...input, prompt: undefined } : input,
+      isResearchGroup ? { ...input, prompt: undefined, attachments: undefined } : input,
       initialGuidance,
     );
     if (started.lastError || !started.selectedSessionId) return started;
@@ -1525,18 +1545,13 @@ export class DesktopAppStore {
       workspaceId: started.selectedWorkspaceId,
       sessionId: started.selectedSessionId,
     };
-    if (input.assistantId) {
-      const assistants = await this.assistantsStore.change({
-        kind: "assign",
-        target,
-        assistantId: input.assistantId,
-      });
-      this.state = { ...this.state, assistants };
-    }
     if (input.lancerZone)
       await this.renameSession(
         target,
-        formatSessionTitleForZone(input.lancerZone, input.prompt?.trim().slice(0, 56) || "新会话"),
+        formatSessionTitleForZone(
+          input.lancerZone,
+          input.prompt?.trim().slice(0, 56) || refs[0]?.name.slice(0, 56) || "新会话",
+        ),
       );
     this.state = {
       ...this.state,
@@ -1546,11 +1561,13 @@ export class DesktopAppStore {
         initialMethod,
       ),
     };
-    if (isResearchGroup && input.prompt?.trim())
+    if (isResearchGroup && (input.prompt?.trim() || refs.length))
       await this.researchGroup.start(
         target,
         this.workspaceRefFromState(target.workspaceId)!.path,
-        input.prompt,
+        input.prompt ?? "",
+        "explicit-submit",
+        refs,
       );
     return this.emit();
   }
@@ -1617,36 +1634,8 @@ export class DesktopAppStore {
       this.scheduleOrchestrationSupervision();
       return this.emit();
     }
-    if (action.kind === "create-conversation") {
-      const currentAssistants = this.assistantsStore.snapshot();
-      if (!currentAssistants.profiles.some((p) => p.id === action.assistantId))
-        throw new Error("助手已不存在。");
-      const zone = moduleZones(currentAssistants.modules).find((z) => z.id === action.zone);
-      if (!zone) throw new Error("模块已删除或不存在，请重新选择。");
-      const state = await this.createSession({
-        workspaceId: action.workspaceId,
-        title: formatSessionTitleForZone(zone.id, `${zone.label} · 新会话`),
-      });
-      if (state.lastError || !state.selectedSessionId)
-        throw new Error(state.lastError ?? "会话创建失败。");
-      await this.assistantsStore.change({
-        kind: "assign",
-        target: { workspaceId: state.selectedWorkspaceId, sessionId: state.selectedSessionId },
-        assistantId: action.assistantId,
-      });
-      this.state = {
-        ...this.state,
-        assistants: await this.assistantsStore.inheritWorkflow(
-          { workspaceId: state.selectedWorkspaceId, sessionId: state.selectedSessionId },
-          zone.id,
-        ),
-      };
-    } else {
-      if (action.kind === "assign" && !this.sessionFromState(action.target))
-        throw new Error("Conversation no longer exists.");
-      const assistants = await this.assistantsStore.change(action);
-      this.state = { ...this.state, lastError: undefined, assistants };
-    }
+    const assistants = await this.assistantsStore.change(action);
+    this.state = { ...this.state, lastError: undefined, assistants };
     return this.emit();
   }
 
@@ -2066,14 +2055,20 @@ export class DesktopAppStore {
       const snapshot = await this.driver.runtimeSupervisor.login(ws, providerId, callbacks);
       this.runtimeByWorkspace.set(workspaceId, snapshot);
       await this.autoEnableModelsForConnectedProvider(targetWorkspaceId, providerId, snapshot);
-      await this.refreshSessionCommandsForWorkspace(workspaceId);
+      await this.refreshRuntimeForAllWorkspaces(
+        workspaceId,
+        this.runtimeByWorkspace.get(workspaceId) ?? snapshot,
+      );
+      await this.refreshSessionCommandsForAllWorkspaces();
       return this.refreshState({ clearLastError: true });
     });
   }
 
   async logoutProvider(workspaceId: string, providerId: string): Promise<DesktopAppState> {
-    return this.withRuntimeUpdate(workspaceId, (ws) =>
-      this.driver.runtimeSupervisor.logout(ws, providerId),
+    return this.withRuntimeUpdate(
+      workspaceId,
+      (ws) => this.driver.runtimeSupervisor.logout(ws, providerId),
+      { refreshAllWorkspaces: true },
     );
   }
 
@@ -2180,7 +2175,10 @@ export class DesktopAppStore {
     }
 
     const currentPatterns = snapshot.settings.enabledModelPatterns;
-    if (currentPatterns.length === 0) {
+    if (
+      currentPatterns.length === 0 ||
+      providerModelPatterns.some((pattern) => currentPatterns.includes(pattern))
+    ) {
       return;
     }
 

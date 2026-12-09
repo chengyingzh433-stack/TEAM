@@ -5,6 +5,7 @@ import type {
   ResearchProject,
 } from "../../contracts/research-group";
 import { planFusionContinuations } from "../../electron/research-group/fusion-resume-plan";
+import { PAPER_AUTHORS } from "../../electron/research-group/paper-pipeline";
 
 function project(): ResearchProject {
   return {
@@ -37,7 +38,7 @@ function artifact(
   const a: ResearchArtifact = {
     id: `${kind}-${p.artifacts.length}`,
     kind,
-    role: "lead",
+    role: PAPER_AUTHORS[kind]!,
     revision: 1,
     stage: "reading",
     round: 1,

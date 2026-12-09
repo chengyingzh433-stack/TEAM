@@ -1,9 +1,8 @@
+import { researchExecutionRoute } from "../../contracts/research-method";
+import { paperPracticeRequired, teachingPaths } from "../../contracts/teaching-inquiry";
 import { hasCurrentAnalysisRunAdoption } from "./analysis-result-reuse";
-import {
-  assertNonNumericPublication,
-  isNonNumericResearch,
-  nonNumericManuscriptIssues,
-} from "./research-paths";
+import { assertReaderManuscriptReady, manuscriptReviewFindings } from "./manuscript-review";
+import { assertNonNumericPublication, nonNumericManuscriptIssues } from "./research-paths";
 import { assertResearchTaskPublication } from "./research-task-scope";
 import { assertSpecialistAcceptance, latestSpecialistOpinion } from "./research-specialists";
 import { assertResearchMemberInputsHandled } from "./research-member-input";
@@ -124,6 +123,47 @@ export const stageLatest = (
         isCurrentResearchArtifact(p, a),
     )
     .at(-1);
+/** Only an explicit, still-current mentor ruling opens a new revision cycle. */
+export function reconsideredStageReview(p: ResearchProject, stage = p.currentStage) {
+  return p.events
+    .filter(
+      (event) =>
+        event.type === "decision" &&
+        event.stage === stage &&
+        event.revision === p.revision &&
+        !!event.artifactId &&
+        p.artifacts.some(
+          (a) =>
+            a.id === event.artifactId &&
+            a.kind === "stage-review" &&
+            a.role === "mentor" &&
+            a.stage === stage &&
+            a.revision === p.revision &&
+            isCurrentResearchArtifact(p, a),
+        ),
+    )
+    .at(-1);
+}
+
+export function previousTeachingManuscript(p: ResearchProject, stage = p.currentStage) {
+  if (
+    !p.teachingWorkflow ||
+    p.goal !== "paper" ||
+    !["writing", "audit"].includes(stage ?? "") ||
+    stageManuscript(p, stage)
+  )
+    return;
+  return p.artifacts
+    .filter(
+      (a) =>
+        a.revision === p.revision &&
+        a.stage === stage &&
+        a.role === "lead" &&
+        (a.kind === "stage-draft" || a.kind === "stage-revision"),
+    )
+    .at(-1);
+}
+
 /** Opens peer opinions after this revision/stage's own initial judgment. Historical
  * initial judgments remain known during a local reopening; this grants no current
  * input, source-read or artifact dependency qualification. */
@@ -194,9 +234,9 @@ export function stageManuscript(p: ResearchProject, stage: string | undefined = 
 }
 export function previousStageReview(p: ResearchProject): ResearchArtifact | undefined {
   if (p.workflowVersion === "fusion-v2") {
-    const stages = researchStages(p);
-    const index = stages.findIndex((stage) => stage.id === p.currentStage);
-    return index > 0 ? stageLatest(p, "stage-review", stages[index - 1]!.id) : undefined;
+    const stages = researchExecutionRoute(p, p.entryInventory).stageIds;
+    const index = stages.findIndex((stage) => stage === p.currentStage);
+    return index > 0 ? stageLatest(p, "stage-review", stages[index - 1]) : undefined;
   }
   const index = RESEARCH_STAGE_IDS.indexOf(
     (p.currentStage as (typeof RESEARCH_STAGE_IDS)[number]) ?? "question",
@@ -215,7 +255,12 @@ export function validatePaperArtifact(
     refs = input.refs as string[];
   if (!stage || input.stage !== stage || PAPER_AUTHORS[kind] !== role)
     throw new Error("当前阶段或成果角色不符，请读取 status 后按当前阶段提交。");
-  const numericPath = !isNonNumericResearch(p);
+  if (kind === "stage-revision" && previousTeachingManuscript(p, stage))
+    throw Error(
+      "本输入版本尚无当前稿。请沿用旧正文、只改受影响的内容，发布当前版本的 stage-draft 并登记本稿主张。refs 使用本版本有效的前序裁定和材料，旧稿保留在历史。",
+    );
+  const numericPath =
+    p.workflowVersion !== "fusion-v2" || teachingPaths(p).includes("quantitative");
   assertNonNumericPublication(p, role, input);
   assertResearchTaskPublication(p, input);
   if (
@@ -328,9 +373,7 @@ export function validatePaperArtifact(
     requireRef(latest("stage-draft"));
   }
   if (kind === "stage-revision") {
-    const reconsidered = p.events
-      .filter((e) => e.type === "decision" && e.stage === stage && e.revision === p.revision)
-      .at(-1);
+    const reconsidered = reconsideredStageReview(p, stage);
     const blocker = p.artifacts
       .filter(
         (a) =>
@@ -441,7 +484,36 @@ export function validatePaperArtifact(
       );
     requireRef(manuscript);
     round = manuscript!.round;
-    if (latest(kind)?.refs.includes(manuscript!.id)) throw new Error("此稿已审阅，请勿重复提交。");
+    const previous = latest(kind);
+    if (previous?.refs.includes(manuscript!.id)) {
+      const first = p.events.findIndex(
+        (e) => e.type === "published" && e.artifactId === previous.id,
+      );
+      const following =
+        first < 0
+          ? []
+          : p.events.slice(first + 1).filter((e) => e.revision === p.revision && e.stage === stage);
+      const evidenceReadAgain =
+        following.some(
+          (e) => e.role === role && e.type === "read" && e.artifactId === manuscript!.id,
+        ) &&
+        following.some(
+          (e) =>
+            e.role === role &&
+            ["literature", "analysis", "knowledge", "source-read"].includes(e.type),
+        );
+      const verification = latest("stage-verification");
+      const updated =
+        kind === "stage-review"
+          ? !!verification &&
+            !previous.refs.includes(verification.id) &&
+            refs.includes(verification.id)
+          : evidenceReadAgain && refs.includes(previous.id);
+      if (!p.teachingWorkflow || previous.verdict === "accept" || !updated)
+        throw Error(
+          "此稿已审阅，请勿重复提交。若暂缓后补齐了依据，B应重新实读原稿与补充依据，并在refs引用前一份核查；导师据更新后的B核查裁定。",
+        );
+    }
     if (kind === "stage-review") {
       requireRef(latest("stage-verification"));
       if (!latest("stage-verification")?.refs.includes(manuscript!.id))
@@ -451,6 +523,8 @@ export function validatePaperArtifact(
     }
     if (!["accept", "revise", "hold"].includes(String(input.verdict)))
       throw new Error("请提供 accept / revise / hold 裁定。");
+    if (input.verdict === "accept")
+      assertReaderManuscriptReady(manuscriptReviewFindings(p, stage, manuscript!.content));
   }
   if (
     p.workflowVersion !== "fusion-v2" &&
@@ -596,7 +670,7 @@ export function validatePaperArtifact(
       (numericPath && !analysisIds.length)
     )
       throw new Error("论文稿必须引用已读取的研究来源与实际分析结果。");
-    if (stage === "audit" && kind === "stage-revision") {
+    if (stage === "audit" && (kind === "stage-revision" || paperPracticeRequired(p))) {
       const content = String(input.content);
       if (
         numericPath &&
@@ -617,16 +691,27 @@ export function validatePaperArtifact(
       if (
         new Set(cited).size < (numericPath || p.path === "review" ? 2 : 1) ||
         cited.some((id) => !sourceIds.includes(id)) ||
-        (numericPath && !analysisIds.some((id) => content.includes(`[ANALYSIS:${id}]`))) ||
-        [...content.matchAll(/\[ANALYSIS:([A-Za-z0-9_-]+)\]/g)].some(
-          (m) => !analysisIds.includes(m[1]!),
-        ) ||
         (p.evidence?.datasets
           .filter((d) => plannedDatasetIds.includes(d.id))
           .some((d) => !cited.includes(d.sourceId)) ??
           false)
       )
-        throw new Error("终稿须使用 [SRC:来源ID] 和 [ANALYSIS:分析ID] 标明可追溯引用。");
+        throw new Error(
+          `请在终稿相应引文或参考文献旁标注本人实读的来源，与 sourceIds 对应。例如 ${sourceIds
+            .slice(0, 2)
+            .map((id) => `[SRC:${id}]`)
+            .join("、")}。使用数据的研究也须标出数据来源。`,
+        );
+      const analysisCitations = [...content.matchAll(/\[ANALYSIS:([A-Za-z0-9_-]+)\]/g)].map(
+        (m) => m[1]!,
+      );
+      if (
+        (numericPath && !analysisCitations.length) ||
+        analysisCitations.some((id) => !analysisIds.includes(id))
+      )
+        throw new Error(
+          "数值结果须用 [ANALYSIS:分析ID] 指向本稿引用的实际运行。概念推导、质性分析和综述段落可用 questionResults 关联对应记录。",
+        );
       if (
         p.evidence?.datasets.some(
           (d) => plannedDatasetIds.includes(d.id) && d.dataKind === "synthetic",

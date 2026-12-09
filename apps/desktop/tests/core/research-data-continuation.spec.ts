@@ -267,7 +267,6 @@ test("later data resumes design and actual analysis; a late native draft cannot 
       BrowserWindow.getAllWindows()[0]!.setSize(1480, 1000),
     );
     const openProject = async () => {
-      await page.getByRole("button", { name: "教育研究课题组", exact: true }).click();
       await page
         .locator(`.research-project[data-project-id="${p.id}"] .research-project__name`)
         .click();

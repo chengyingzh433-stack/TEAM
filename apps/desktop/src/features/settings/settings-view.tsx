@@ -196,6 +196,7 @@ export function SettingsView({
 
           {section === "models" ? (
             <SettingsModelsSection
+              onLogoutProvider={onLogoutProvider}
               runtime={runtime}
               onOpenProviders={() => onSelectSection("providers")}
               onSetDefaultModel={onSetDefaultModel}

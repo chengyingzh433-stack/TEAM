@@ -262,6 +262,7 @@ export function createLegacyResearchMigration(
     methodVersion: SHARED_RESEARCH_METHOD_VERSION,
     sharedMethod,
     scope: intent.method.goal === "paper" ? "paper" : "proposal",
+    ...(source.contextPolicy ? { contextPolicy: { ...source.contextPolicy } } : {}),
     ...(source.memberTokenBudget === undefined
       ? {}
       : { memberTokenBudget: source.memberTokenBudget }),

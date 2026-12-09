@@ -88,7 +88,7 @@ export interface WorkspaceOwnerHost {
 }
 
 export interface WorkspaceOwner {
-  addWorkspace(path: string): Promise<DesktopAppState>;
+  addWorkspace(path: string, displayName?: string): Promise<DesktopAppState>;
   renameWorkspace(workspaceId: string, displayName: string): Promise<DesktopAppState>;
   removeWorkspace(workspaceId: string): Promise<DesktopAppState>;
   selectWorkspace(workspaceId: string): Promise<DesktopAppState>;
@@ -110,7 +110,7 @@ export interface WorkspaceOwner {
 
 export function createWorkspaceOwner(store: WorkspaceOwnerHost): WorkspaceOwner {
   return {
-    addWorkspace: (path) => addWorkspace(store, path),
+    addWorkspace: (path, displayName) => addWorkspace(store, path, displayName),
     renameWorkspace: (workspaceId, displayName) => renameWorkspace(store, workspaceId, displayName),
     removeWorkspace: (workspaceId) => removeWorkspace(store, workspaceId),
     selectWorkspace: (workspaceId) => selectWorkspace(store, workspaceId),
@@ -143,7 +143,11 @@ function fallbackSelectionAfterWorkspaceRemoval(
   };
 }
 
-async function addWorkspace(store: WorkspaceOwnerHost, path: string): Promise<DesktopAppState> {
+async function addWorkspace(
+  store: WorkspaceOwnerHost,
+  path: string,
+  displayName?: string,
+): Promise<DesktopAppState> {
   await store.initialize();
   const normalizedPath = path.trim();
   if (!normalizedPath) {
@@ -163,7 +167,7 @@ async function addWorkspace(store: WorkspaceOwnerHost, path: string): Promise<De
   }
 
   return store.withErrorHandling(async () => {
-    const synced = await store.driver.syncWorkspace(normalizedPath);
+    const synced = await store.driver.syncWorkspace(normalizedPath, displayName);
     const firstSession = synced.sessions[0];
     if (firstSession) {
       await store.ensureSessionReady(firstSession.sessionRef);

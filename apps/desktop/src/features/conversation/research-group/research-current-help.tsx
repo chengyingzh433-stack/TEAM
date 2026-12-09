@@ -1,3 +1,5 @@
+import { EDUCATION_MANUSCRIPT_STANDARDS } from "../../../../contracts/education-manuscript-review";
+
 export function ResearchCurrentHelp() {
   return (
     <details className="research-group-records">
@@ -21,10 +23,19 @@ export function ResearchCurrentHelp() {
         支持正文、标题及表格，目录为静态跳转；图片、公式和复杂行内排版尚有限制。
         归档须明确材料分发权限，缺项列取得方式；导入创建新暂停课题，不恢复旧会话或在途请求。
       </p>
-      <p>
-        当前 M3／M4 代码检查已交付，实际功能及真实模型效果待用户验证。运行结束、内容审阅、
-        用户许可分别记录；18 次协作对照尚未执行，不能据此宣称提速。
-      </p>
+      <details>
+        <summary>教育教学研究审稿标准</summary>
+        <dl>
+          {EDUCATION_MANUSCRIPT_STANDARDS.map(({ title, check }) => (
+            <div key={title}>
+              <dt>
+                <strong>{title}</strong>
+              </dt>
+              <dd>{check}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
     </details>
   );
 }

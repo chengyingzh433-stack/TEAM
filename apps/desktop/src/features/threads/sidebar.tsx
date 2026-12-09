@@ -50,7 +50,6 @@ import {
   PlusIcon,
   RestoreIcon,
   ModelIcon,
-  SearchIcon,
   SettingsIcon,
   SkillIcon,
   ClockIcon,
@@ -83,7 +82,9 @@ import { useThreadShortcutHintsVisible } from "./thread-shortcut-hints";
 import type { Dispatch, SetStateAction } from "react";
 import type { DesktopAppState } from "../../../contracts/desktop-state";
 import { LANCER_PROTOTYPE_UI } from "../../../contracts/lancer-ui";
-import { LancerZoneSidebarSections } from "./lancer-zone-sidebar";
+import { ConversationStarts } from "./conversation-starts";
+import type { LancerModule } from "../../../contracts/lancer-modules";
+import { NewProjectButton } from "./new-project-button";
 import { LANCER_SESSION_ZONES, conversationZoneId } from "../../../contracts/lancer-zones";
 
 interface SidebarProps {
@@ -102,7 +103,8 @@ interface SidebarProps {
     setSnapshot: Dispatch<SetStateAction<DesktopAppState | null>>,
     action: () => Promise<DesktopAppState>,
   ) => Promise<DesktopAppState>;
-  readonly onNewThread: (workspaceId?: string) => void;
+  readonly modules?: readonly LancerModule[];
+  readonly onNewThread: (workspaceId?: string, zone?: string) => void;
   readonly onSetActiveView: (view: AppView) => void;
   readonly onOpenSkills: (workspaceId?: string) => void;
   readonly onOpenExtensions: (workspaceId?: string) => void;
@@ -169,7 +171,7 @@ export function Sidebar(props: SidebarProps) {
   );
   const sidebarWidthStyle: (CSSProperties & { "--sidebar-width": string }) | undefined =
     sidebarWidth === undefined ? undefined : { "--sidebar-width": `${sidebarWidth}px` };
-  const [zoneQuery, setZoneQuery] = useState("");
+
   const [utilitiesOpen, setUtilitiesOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -300,7 +302,7 @@ export function Sidebar(props: SidebarProps) {
     threadSidebarModel.pinnedThreads.some((thread) => thread.folderId === folderId) ||
     threadSidebarModel.archivedThreads.some((thread) => thread.folderId === folderId);
   const showFolderRow = (group: WorkspaceThreadGroup) => {
-    if (LANCER_PROTOTYPE_UI) return false;
+    if (LANCER_PROTOTYPE_UI) return true;
     return threadGrouping === "workspace" || !folderHasThreads(group.workspace.id);
   };
   const rootGroups = threadSidebarModel.workspaceGroups.filter(
@@ -401,28 +403,27 @@ export function Sidebar(props: SidebarProps) {
         onReset={() => setSidebarWidth(undefined)}
       />
       {LANCER_PROTOTYPE_UI ? <div className="lancer-sidebar-brand">TEAM</div> : null}
-      <div className="sidebar__top">
-        {LANCER_PROTOTYPE_UI ? (
-          <label className="lancer-sidebar-search">
-            <SearchIcon />
-            <input
-              aria-label={t("lancer.sidebar.search")}
-              placeholder={t("lancer.sidebar.search")}
-              value={zoneQuery}
-              onChange={(event) => setZoneQuery(event.target.value)}
-            />
-          </label>
-        ) : null}
-        <button
-          className="sidebar__new"
-          aria-label={t("threads.sidebar.newThread")}
-          type="button"
+      {LANCER_PROTOTYPE_UI && (
+        <ConversationStarts
+          modules={props.modules}
           disabled={!selectedWorkspace}
-          onClick={() => onNewThread()}
-        >
-          <PlusIcon />
-          <span>{t("threads.sidebar.newThread")}</span>
-        </button>
+          onStart={(zone) => onNewThread(undefined, zone)}
+        />
+      )}
+      <div className="sidebar__top">
+        {LANCER_PROTOTYPE_UI && <NewProjectButton />}
+        {!LANCER_PROTOTYPE_UI && (
+          <button
+            className="sidebar__new"
+            aria-label={t("threads.sidebar.newThread")}
+            type="button"
+            disabled={!selectedWorkspace}
+            onClick={() => onNewThread()}
+          >
+            <PlusIcon />
+            <span>{t("threads.sidebar.newThread")}</span>
+          </button>
+        )}
 
         {LANCER_PROTOTYPE_UI ? (
           <button
@@ -503,18 +504,20 @@ export function Sidebar(props: SidebarProps) {
 
       <div className="sidebar__section">
         <div className="section__head">
-          <span>{t("threads.sidebar.threads")}</span>
+          <span>{LANCER_PROTOTYPE_UI ? "项目" : t("threads.sidebar.threads")}</span>
           <div className="section__tools">
-            <ThreadGroupingControl
-              grouping={threadGrouping}
-              onChange={(grouping) => {
-                void updateSnapshot(setSnapshot, () => api.setThreadGrouping(grouping)).catch(
-                  (error: unknown) => {
-                    console.error("[renderer] setThreadGrouping failed", error);
-                  },
-                );
-              }}
-            />
+            {!LANCER_PROTOTYPE_UI && (
+              <ThreadGroupingControl
+                grouping={threadGrouping}
+                onChange={(grouping) => {
+                  void updateSnapshot(setSnapshot, () => api.setThreadGrouping(grouping)).catch(
+                    (error: unknown) => {
+                      console.error("[renderer] setThreadGrouping failed", error);
+                    },
+                  );
+                }}
+              />
+            )}
             <button
               aria-label={t("threads.sidebar.openFolder")}
               className="icon-button"
@@ -565,7 +568,7 @@ export function Sidebar(props: SidebarProps) {
                       key={group.workspace.id}
                       workspace={group.workspace}
                       threads={
-                        !LANCER_PROTOTYPE_UI && threadGrouping === "workspace"
+                        LANCER_PROTOTYPE_UI || threadGrouping === "workspace"
                           ? group.threads
                           : undefined
                       }
@@ -598,7 +601,7 @@ export function Sidebar(props: SidebarProps) {
                     <WorkspaceFolderContent
                       workspace={group.workspace}
                       threads={
-                        !LANCER_PROTOTYPE_UI && threadGrouping === "workspace"
+                        LANCER_PROTOTYPE_UI || threadGrouping === "workspace"
                           ? group.threads
                           : undefined
                       }
@@ -633,24 +636,6 @@ export function Sidebar(props: SidebarProps) {
                     onArchiveSession={onArchiveSession}
                     onSelectSession={onSelectSession}
                     onSetSessionPinned={onSetSessionPinned}
-                  />
-                ) : null}
-                {LANCER_PROTOTYPE_UI ? (
-                  <LancerZoneSidebarSections
-                    threads={threadSidebarModel.recencyOrder.filter(
-                      (thread) =>
-                        !zoneQuery.trim() ||
-                        `${thread.session.title} ${thread.environment.branchName ?? ""}`
-                          .toLowerCase()
-                          .includes(zoneQuery.trim().toLowerCase()),
-                    )}
-                    selectedSessionId={selectedSession?.id}
-                    onSelect={(thread) =>
-                      onSelectSession({
-                        workspaceId: thread.workspaceId,
-                        sessionId: thread.session.id,
-                      })
-                    }
                   />
                 ) : null}
                 {!LANCER_PROTOTYPE_UI && threadGrouping === "time"

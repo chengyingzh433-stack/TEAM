@@ -26,7 +26,7 @@ test("new conversations explicitly choose their workspace while keeping the modu
       await expect(window.getByRole("combobox", { name: "Workspace", exact: true })).toHaveValue(
         workspace.id,
       );
-      await expect(window.getByRole("navigation", { name: "模块", exact: true })).toBeVisible();
+      await expect(window.getByRole("navigation", { name: "新建", exact: true })).toBeVisible();
       await createNamedThread(window, `Conversation in ${basename(workspacePath)}`, {
         workspaceName: basename(workspacePath),
       });

@@ -111,6 +111,7 @@ OWNERS map: Zones & threads → `lancer-zones.ts` + thread IPC from `ipc.ts`.
 
 - `workspacePicked` → `pi-gui:workspace-picked`
 - `addWorkspacePath` → `pi-gui:add-workspace-path`
+- `createLocalProject` → `pi-gui:create-local-project`
 - `pickWorkspace` → `pi-gui:pick-workspace`
 - `selectWorkspace` → `pi-gui:select-workspace`
 - `renameWorkspace` → `pi-gui:rename-workspace`
@@ -173,4 +174,4 @@ OWNERS map: Zones & threads → `lancer-zones.ts` + thread IPC from `ipc.ts`.
 
 ## 2026-10-28 implementation addition
 
-`lancerAction` → `pi-gui:lancer-action` is registered in the threads domain. `decodeLancerAction` validates profile edits, ownership transfers, conversation creation and explicit-parent parallel dispatch. The main-frame/window action queue remains the entry point; the renderer receives no filesystem or runtime handles. `startThread` now accepts optional `assistantId` and `lancerZone` fields.
+`lancerAction` → `pi-gui:lancer-action` is registered in the threads domain. `decodeLancerAction` validates module and workflow changes and explicit-parent parallel dispatch. The renderer receives no filesystem or runtime handles. `startThread` accepts an optional `lancerZone`; the workspace determines which project owns the conversation.

@@ -50,7 +50,7 @@ export interface LiveProcessInput {
   readonly runtime?: import("@lancer/session-driver/runtime-types").RuntimeSnapshot;
   readonly archivedSessions?: readonly import("./process-types").ArchivedConversation[];
   readonly assistants?: LancerAssistantsState;
-  readonly assistantId?: string;
+  readonly projects?: readonly import("../../../../contracts/desktop-state").WorkspaceRecord[];
   readonly sidebarCollapsed?: boolean;
   readonly workspaceId?: string;
   readonly children?: readonly OrchestrationChildThread[];
@@ -103,6 +103,7 @@ export function buildLiveProcessData(input: LiveProcessInput): {
       sessions: threads.map((thread) => ({
         id: `${thread.workspaceId}:${thread.session.id}`,
         sessionId: thread.session.id,
+        projectId: thread.folderId,
         pinned: Boolean(thread.session.pinnedAt),
         actor: liveActor(thread.session.config?.provider, thread.session.config?.modelId),
         title: stripLancerZonePrefix(thread.session.title),
@@ -455,7 +456,7 @@ export function buildLiveProcessData(input: LiveProcessInput): {
       researchProjects: input.researchGroups?.projects,
       archivedSessions: input.archivedSessions,
       sidebarCollapsed: input.sidebarCollapsed,
-      assistantId: input.assistantId,
+      projects: input.projects,
       minimumGraphHeight: 66 + Math.max(0, ...events.map((event) => event.row ?? 0)) * 32,
       clockLabel: nativeClock(chosen?.session.updatedAt),
       statusLabel: input.threads.some((thread) => thread.session.status === "running")

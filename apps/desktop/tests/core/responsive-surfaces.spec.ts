@@ -1,3 +1,4 @@
+import { openOptionalTemplates } from "../helpers/sidebar-templates";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -123,7 +124,8 @@ test("conversation, navigation, dialogs, settings and workbench fit the window a
       const sidebar = page.locator(".shell-sidebar");
       if (!(await sidebar.isVisible())) await page.getByTestId("sidebar-toggle").click();
       await capture(app, page, sidebar, `${prefix}-sidebar`);
-      await page.getByRole("button", { name: "管理模块", exact: true }).click();
+      await openOptionalTemplates(page);
+      await page.getByRole("button", { name: "管理模板", exact: true }).click();
       const manager = page.getByRole("dialog", { name: "管理模块", exact: true });
       await manager
         .getByLabel("选择模块", { exact: true })
@@ -141,11 +143,11 @@ test("conversation, navigation, dialogs, settings and workbench fit the window a
       await capture(app, page, workflow, `${prefix}-workflow-footer`);
       await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: "添加 AI 助手", exact: true }).click();
+      await page.getByRole("button", { name: "新建项目", exact: true }).click();
       await capture(
         app,
         page,
-        page.getByRole("dialog", { name: "添加 AI 助手" }),
+        page.getByRole("dialog", { name: "新建项目" }),
         `${prefix}-assistant`,
       );
       await page.keyboard.press("Escape");

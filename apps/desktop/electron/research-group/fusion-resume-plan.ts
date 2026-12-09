@@ -6,7 +6,7 @@ import type {
   ResearchStageId,
 } from "../../contracts/research-group";
 import { isResearchStageId, RESEARCH_ROLES } from "../../contracts/research-group";
-import { isCurrentResearchArtifact, stageLatest } from "./paper-pipeline";
+import { isCurrentResearchArtifact, reconsideredStageReview, stageLatest } from "./paper-pipeline";
 import { researchTaskBlockers } from "./task-graph";
 import {
   createResearchLanguageArtifact,
@@ -153,9 +153,7 @@ export function planFusionContinuations(p: ResearchProject): FusionContinuationP
   if (draft && latest("stage-risk") && !critique && !verification)
     add("reviewer", "stage-critique", draft);
   // Match the pipeline's latest actionable revision blocker, including explicit reconsideration.
-  const reconsidered = p.events
-    .filter((e) => e.type === "decision" && e.stage === stage && e.revision === p.revision)
-    .at(-1);
+  const reconsidered = reconsideredStageReview(p, stage);
   const blocker = p.artifacts
     .filter(
       (a) =>

@@ -23,6 +23,7 @@ export type ResearchModelSource =
   | "task-override"
   | "stage-role"
   | "project-default"
+  | "role-override"
   | "application-default"
   | "session-current"
   | "authorized-recovery";
@@ -71,6 +72,9 @@ export interface ResearchPathRecordInput {
   };
 }
 export interface ResearchPathRecord {
+  questionId?: string;
+  questionDigest?: string;
+  refines?: { recordId: string; manuscriptId: string };
   id: string;
   revision: number;
   taskId: string;
@@ -129,6 +133,7 @@ export interface ResearchScopedResult {
   adoptions?: { revision: number; at: string; reason: string }[];
 }
 export interface ResearchSpecialist {
+  commissionedFor?: string;
   id: string;
   kind: "method" | "editor" | "external-reviewer";
   label: string;
@@ -235,6 +240,7 @@ export interface ResearchM3Application {
   }[];
 }
 export interface ResearchLegacyExecution {
+  roleModel?: ResearchModel;
   id: string;
   projectId: string;
   revision: number;

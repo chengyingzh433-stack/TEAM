@@ -20,6 +20,7 @@ import {
   prepareFusionDelivery,
 } from "../../electron/research-group/fusion-task-runtime";
 import { researchHash } from "../../electron/research-group/materials";
+import { calculateResearchData } from "../../electron/research-group/analysis";
 import {
   captureAnalysisNativeContext,
   reuseRegisteredResearchAnalysis,
@@ -651,6 +652,59 @@ test("the source record pins the exact saved replay bytes for readers from anoth
   expect(saved.replayScriptSha256).toBe(researchHash(script));
   await adopt(s);
   expect(hasCurrentAnalysisRunAdoption(s.p, run.id)).toBe(true);
+});
+
+test("pinned v1 regression can be adopted and read with its historical error definition", async () => {
+  const s = await fixture();
+  const oldRuns = [s.run("lead"), s.run("reviewer")];
+  // Seed a pre-upgrade archive without later read receipts. Both A and B use the same v1 inputs.
+  for (const run of oldRuns) {
+    const projection = s.p.analyses!.find((item) => item.id === run.id)!;
+    const dir = dirname(projection.file);
+    run.engine = "csv-quantitative-1";
+    run.result = calculateResearchData(
+      await readFile(join(dir, "calculation-input.csv"), "utf8"),
+      ",",
+      run.spec,
+      "csv-quantitative-1",
+    );
+    run.resultSha256 = researchHash(JSON.stringify(run.result));
+    const { runSha256: _oldSha, ...contents } = run;
+    run.runSha256 = researchHash(JSON.stringify(contents));
+    projection.engine = run.engine;
+    projection.result = structuredClone(run.result);
+    projection.sha256 = run.resultSha256;
+    await writeFile(join(dir, "registered-run.json"), JSON.stringify(run, null, 2));
+    await writeFile(projection.file, JSON.stringify(projection, null, 2));
+  }
+  s.p.analysisReads = s.p.analysisReads?.filter(
+    (row) => !oldRuns.some((run) => run.id === row.pin.runId),
+  );
+  const original = JSON.stringify(s.p.analysisRegistry);
+  const bytes = await readFile(join(s.archive, "registered-run.json"));
+  await adopt(s);
+  await adopt(s, "reviewer");
+  expect(hasCurrentAnalysisRunAdoption(s.p, s.run("reviewer").id)).toBe(true);
+  const read = await applyRegisteredAnalysisTool(
+    s.p,
+    "lead",
+    "read-v1",
+    {
+      operation: "read-registered-analysis",
+      analysisId: s.run("lead").id,
+    },
+    time(44),
+  );
+  expect(read.result).toMatchObject({
+    engine: "csv-quantitative-1",
+    validForCurrentInputs: true,
+    outputDefinitions: { "regression.residualRmse": expect.stringContaining("残差标准误") },
+  });
+  expect(Object.keys((read.result as { outputDefinitions: object }).outputDefinitions)).toEqual([
+    "regression.residualRmse",
+  ]);
+  expect(JSON.stringify(s.p.analysisRegistry)).toBe(original);
+  expect(await readFile(join(s.archive, "registered-run.json"))).toEqual(bytes);
 });
 
 test("real tool reuse restores only unchanged runs and requires new B interpretation", async () => {

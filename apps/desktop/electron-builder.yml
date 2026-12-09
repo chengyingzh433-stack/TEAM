@@ -24,6 +24,14 @@ files:
       - "**/*"
 
 extraResources:
+  - from: ../../node_modules/pnpm
+    to: pi-installer
+    filter:
+      - "dist/**/*"
+      - "package.json"
+      - "LICENSE"
+  - from: resources/pi-probe.mjs
+    to: pi-probe.mjs
   - from: resources/workflows
     to: workflows
     filter:

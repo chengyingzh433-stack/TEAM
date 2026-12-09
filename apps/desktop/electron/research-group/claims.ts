@@ -37,6 +37,15 @@ export interface ResearchClaimContext {
   structuredActualReads: ResearchClaimActualRead[];
   registry: ResearchAnalysisRegistry;
   currentDatasets: { id: string; sha256: string }[];
+  pathRecords?: {
+    id: string;
+    artifactId: string;
+    sha256: string;
+    questionId: string;
+    sourcePins: { id: string; sha256: string }[];
+    passages: { start: number; end: number }[];
+    reads: { sessionId: string; runId: string; at: string }[];
+  }[];
 }
 export interface ResearchClaimIssue {
   claimId?: string;
@@ -170,10 +179,10 @@ function inspectEvidence(
       artifact.body.slice(claim.start, claim.end) !== claim.exactText)
   )
     fail("claim-location-stale", "稿件定位或原句改变，需要重新登记并审阅。");
-  if (!claim.evidence.some((e) => e.kind === "result" || e.relation === "support"))
+  if (!claim.evidence.some((e) => e.kind !== "source" || e.relation === "support"))
     fail("support-evidence-missing", "没有登记支持依赖；反证本身不自动构成支持。");
-  if (claim.category === "research-result" && !claim.evidence.some((e) => e.kind === "result"))
-    fail("actual-result-missing", "本研究结果需要实际注册运行及字段，来源论文不能替代本研究实算。");
+  if (claim.category === "research-result" && !claim.evidence.some((e) => e.kind !== "source"))
+    fail("actual-result-missing", "本研究结果需要本稿对应的实际计算字段或子问题分析记录。");
   claim.evidence.forEach((e, index) => {
     if (e.kind === "source") {
       const source = sourceFor(context, e.sourceId);
@@ -206,6 +215,18 @@ function inspectEvidence(
         );
       if (!coveringReads(context, e).length)
         fail("actual-read-missing", "没有覆盖此版本、定位及要求深度的宿主实际读取凭据。", index);
+    } else if (e.kind === "path-record") {
+      const record = context.pathRecords?.find(
+        (r) => r.id === e.recordId && r.artifactId === claim.artifactId,
+      );
+      if (
+        !record ||
+        record.sha256 !== e.recordSha256 ||
+        !isDeepStrictEqual(record.sourcePins, e.sourcePins) ||
+        claim.category === "source-fact" ||
+        !record.passages.some((p) => p.start <= claim.start && p.end >= claim.end)
+      )
+        fail("path-record-stale", "本稿的对应子问题、段落、分析记录或所用原文版本不符。", index);
     } else {
       const runs = context.registry.runs.filter((run) => run.id === e.runId),
         run = runs[0];
@@ -275,6 +296,18 @@ export function registerResearchClaim(
         exactText: source.body.slice(e.start, e.end),
       };
     }
+    if (e.kind === "path-record") {
+      const record = context.pathRecords?.find(
+        (r) => r.id === e.recordId && r.artifactId === request.artifactId,
+      );
+      if (
+        !record ||
+        request.category === "source-fact" ||
+        !record.passages.some((p) => p.start <= request.start && p.end >= request.end)
+      )
+        throw new Error("请选本稿该子问题已定位段落内的主张。文献事实须直接定位原文。");
+      return { ...e, recordSha256: record.sha256, sourcePins: structuredClone(record.sourcePins) };
+    }
     const runs = context.registry.runs.filter((run) => run.id === e.runId);
     if (runs.length !== 1) throw new Error("依赖计算缺少唯一实际运行。");
     return { ...e, runSha256: runs[0]!.runSha256 };
@@ -303,6 +336,8 @@ export function recordResearchClaimReview(
     host = decodeResearchClaimReviewHost(identity);
   const claim = ledger.claims.find((c) => c.id === request.claimId);
   if (!claim) throw new Error("待审主张不存在。");
+  if (ledger.claims.some((c) => c.supersedesId === claim.id))
+    throw new Error("这条主张已有更正登记，请复核当前版本。");
   if (ledger.reviews.some((r) => r.claimId === claim.id && Date.parse(r.at) > Date.parse(host.at)))
     throw new Error("不能倒填主张审阅时间。");
   const actualReads = [
@@ -344,6 +379,20 @@ function inspectReview(
   const problems: ResearchClaimIssue[] = [];
   if (review.claimSha256 !== digest(claim))
     problems.push(issue("review-stale", "审阅对应的不可变主张内容/依赖已改变。"));
+  for (const e of claim.evidence.filter((item) => item.kind === "path-record")) {
+    const record = context.pathRecords?.find(
+      (r) => r.id === e.recordId && r.artifactId === claim.artifactId,
+    );
+    if (
+      !record?.reads.some(
+        (r) =>
+          r.sessionId === review.actor.sessionId &&
+          r.runId === review.actor.runId &&
+          Date.parse(r.at) <= Date.parse(review.at),
+      )
+    )
+      problems.push(issue("review-path-read-missing", "本次审阅须先实读所引用的子问题分析记录。"));
+  }
   for (const e of claim.evidence.filter((item) => item.kind === "source")) {
     const reads = coveringReads(context, e, review.actor.sessionId, review.at);
     if (
@@ -369,7 +418,10 @@ export function validateResearchClaims(
   const blockers: ResearchClaimIssue[] = [];
   if (!artifact || sha(artifact.body) !== artifact.bodySha256)
     blockers.push({ artifactId, code: "artifact-stale", detail: "所审稿件不是唯一完整宿主快照。" });
-  const claims = ledger.claims.filter((claim) => claim.artifactId === artifactId);
+  const replaced = new Set(ledger.claims.map((claim) => claim.supersedesId).filter(Boolean));
+  const claims = ledger.claims.filter(
+    (claim) => claim.artifactId === artifactId && !replaced.has(claim.id),
+  );
   if (!claims.length)
     blockers.push({
       artifactId,
@@ -435,6 +487,7 @@ export function validateResearchClaims(
 export function projectResearchClaimSourceImpact(
   raw: ResearchClaims,
   change: { sourceId: string; sourceSha256: string; reason: string; additionalClaimIds?: string[] },
+  selectedClaimIds?: ReadonlySet<string>,
 ) {
   const ledger = decodeResearchClaims(raw);
   if (
@@ -449,14 +502,21 @@ export function projectResearchClaimSourceImpact(
     additional.some((id) => !ledger.claims.some((c) => c.id === id))
   )
     throw new Error("相反证据的显式影响范围含未知或重复主张。");
-  const affected = ledger.claims.filter(
+  const scope = selectedClaimIds
+    ? ledger.claims.filter((c) => selectedClaimIds.has(c.id))
+    : ledger.claims;
+  const affected = scope.filter(
     (claim) =>
       additional.includes(claim.id) ||
       claim.evidence.some(
         (e) =>
-          e.kind === "source" &&
-          e.sourceId === change.sourceId &&
-          e.sourceSha256 === change.sourceSha256,
+          (e.kind === "path-record" &&
+            e.sourcePins.some(
+              (s) => s.id === change.sourceId && s.sha256 === change.sourceSha256,
+            )) ||
+          (e.kind === "source" &&
+            e.sourceId === change.sourceId &&
+            e.sourceSha256 === change.sourceSha256),
       ),
   );
   const affectedIds = new Set(affected.map((claim) => claim.id));
@@ -471,7 +531,7 @@ export function projectResearchClaimSourceImpact(
       action: "needs-review" as const,
       reason: change.reason,
     })),
-    unaffectedClaimIds: ledger.claims
+    unaffectedClaimIds: scope
       .filter((claim) => !affectedIds.has(claim.id))
       .map((claim) => claim.id),
     reviewIdsRequiringRecheck: ledger.reviews
